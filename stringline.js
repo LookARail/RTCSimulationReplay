@@ -248,10 +248,26 @@ const Stringline=(()=>{
   /* ---------- interaction ---------- */
   $('#stringlineBtn').addEventListener('click',()=>setOpen(!open));
   $('#slClose').addEventListener('click',()=>setOpen(false));
+  $('#slExpand').addEventListener('click',()=>{
+    const expanded=pane.classList.toggle('sl-expanded'),button=$('#slExpand');
+    button.setAttribute('aria-pressed',String(expanded));
+    button.setAttribute('aria-label',expanded?'Restore half-width stringline':'Expand stringline');
+    button.title=expanded?'Restore half-width stringline':'Expand stringline';
+    schedule();
+  });
+  $('#slExportPdf').addEventListener('click',async()=>{
+    if(!vw||!segs.length)return;
+    const button=$('#slExportPdf');button.disabled=true;
+    try{
+      draw();
+      const from=$('#slFrom').selectedOptions[0]?.textContent||'',to=$('#slTo').selectedOptions[0]?.textContent||'';
+      await window.StringlinePdf.exportView(plot,from+' → '+to+'  ·  '+formatTime(vw.t0)+' – '+formatTime(vw.t1));
+    }catch(error){window.alert('Could not export the stringline PDF: '+error.message)}
+    finally{button.disabled=false}
+  });
   for(const id of ['#slFrom','#slTo'])$(id).addEventListener('change',()=>setEnds($('#slFrom').value,$('#slTo').value,true));
   $('#slSwap').addEventListener('click',()=>setEnds($('#slTo').value,$('#slFrom').value,true));
   const fitAll=()=>{if(dom){vw={t0:dom.t0,t1:dom.t1,d0:dom.d0,d1:dom.d1};draw()}};
-  $('#slFitAll').addEventListener('click',fitAll);
   plot.addEventListener('dblclick',e=>{e.preventDefault();fitAll()});
 
   /* The distance axis never scrolls past the corridor's two ends; at full extent, dragging only moves time. */
