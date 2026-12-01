@@ -42,18 +42,40 @@
     if(typeof file.stream!=='function'){for(const l of (await file.text()).split(/\r?\n/))callback(l);return;}
     const reader=file.stream().getReader(),decoder=new TextDecoder();let pending='';for(;;){const part=await reader.read();if(part.done)break;pending+=decoder.decode(part.value,{stream:true});const last=pending.lastIndexOf('\n');if(last>=0){for(const line of pending.slice(0,last).split('\n'))callback(line.replace(/\r$/,''));pending=pending.slice(last+1);}}pending+=decoder.decode();if(pending)callback(pending.replace(/\r$/,''));
   }
+  // Prefer the longest internally ordered stretches; never connect separate stretches.
+  function retainOrderedSections(train,graph){
+    const fragments=[];let fragment=[];
+    for(const event of train.events){const last=fragment[fragment.length-1];if(last&&event.arrival<last.departure){fragments.push(fragment);fragment=[];}fragment.push(event)}
+    if(fragment.length)fragments.push(fragment);
+    const accepted=[],occupied=[];
+    for(const candidate of fragments.map((events,index)=>({events,index})).sort((a,b)=>b.events.length-a.events.length||a.index-b.index)){
+      let part=[];const flush=()=>{if(part.length){accepted.push(part);occupied.push([part[0].arrival,part[part.length-1].departure]);part=[]}};
+      for(const event of candidate.events){if(occupied.some(([start,end])=>event.arrival<=end&&event.departure>=start))flush();else part.push(event)}flush();
+    }
+    accepted.sort((a,b)=>a[0].arrival-b[0].arrival);
+    const originalCount=train.events.length;train.events=[];train.intervals=[];train.missingLinks=0;
+    for(const part of accepted){
+      if(train.events.length)part[0].breakBefore=true;
+      train.intervals.push({start:part[0].arrival,end:part[part.length-1].departure});
+      for(let i=0;i<part.length;i++){if(i&& !graph.get(part[i-1].id)?.has(part[i].id))train.missingLinks++;train.events.push(part[i]);}
+    }
+    if(train.timeWarning)train.timeWarning.skippedEvents=originalCount-train.events.length;
+  }
   async function parseHistory(file,nodeList,route,graph){
-    const trains=[],seen=new Set();let current=null,rows=0,checked=0,mismatches=[],missingLinks=0;
+    const trains=[],seen=new Set();let current=null,rows=0,checked=0,mismatches=[];
     await forEachLine(file,line=>{
-      const header=line.match(/^\s*Run-time train:\s*(\S+)/i);if(header){const symbol=header[1].toUpperCase();if(seen.has(symbol))throw Error('Duplicate HISTORY run-time train symbol: '+symbol);seen.add(symbol);current={symbol,via:/^VIA-/i.test(symbol),events:[]};trains.push(current);return;}
+      const header=line.match(/^\s*Run-time train:\s*(\S+)/i);if(header){const symbol=header[1].toUpperCase();if(seen.has(symbol))throw Error('Duplicate HISTORY run-time train symbol: '+symbol);seen.add(symbol);current={symbol,via:/^VIA-/i.test(symbol),events:[],missingLinks:0,timeWarning:null};trains.push(current);return;}
       if(!current)return;const a=line.trim().split(/\s+/);if(a.length<=15||!/^\d+$/.test(a[0])||!/^\d+$/.test(a[1])||!/^[YN]$/.test(a[2]))return;
       const index=Number(a[0]),nodeNumber=Number(a[1]),node=nodeList[nodeNumber-1],arrival=Number(a[8]),departure=Number(a[10]),tailDeparture=Number(a[11]);
       if(!node)throw Error('HISTORY node index '+nodeNumber+' is outside the supplied NODE file.');if(!Number.isFinite(arrival)||!Number.isFinite(departure)||departure<arrival)throw Error('Invalid HISTORY time for '+current.symbol+' at route index '+index+'.');
-      const last=current.events[current.events.length-1];if(last){if(arrival<last.departure)throw Error('Out-of-order HISTORY event time for '+current.symbol+' at route index '+index+'.');if(!graph.get(last.id)?.has(node.id))missingLinks++;}
+      const last=current.events[current.events.length-1];if(last){if(arrival<last.departure&&!current.timeWarning)current.timeWarning={symbol:current.symbol,index,previousNode:last.id,node:node.id,previousDeparture:last.departure,arrival};if(!graph.get(last.id)?.has(node.id))current.missingLinks++;}
       const expected=route.get(current.symbol+'|'+index);if(expected){checked++;if(expected.id!==node.id||expected.arrival!==arrival||expected.departure!==departure){if(mismatches.length<5)mismatches.push(current.symbol+' #'+index+': NODE '+node.id+' / ROUTE '+expected.id+', HISTORY '+arrival+'/'+departure+' / ROUTE '+expected.arrival+'/'+expected.departure);}}
       current.events.push({id:node.id,nodeNumber,index,arrival,departure,tailDeparture});rows++;
     });
-    const usable=trains.filter(t=>t.events.length);if(!rows)throw Error('No run-time train records found in HISTORY.');if(!checked)throw Error('No HISTORY records could be checked against ROUTE. Check that both files belong to the same run.');if(mismatches.length)throw Error('HISTORY/NODE/ROUTE validation failed: '+mismatches.join('; '));return {trains:usable,rows,checked,missingLinks};
+    for(const train of trains)if(train.events.length)retainOrderedSections(train,graph);
+    const usable=trains.filter(t=>t.events.length),warnings=trains.filter(t=>t.timeWarning).map(t=>t.timeWarning);
+    if(!rows)throw Error('No run-time train records found in HISTORY.');if(!checked)throw Error('No HISTORY records could be checked against ROUTE. Check that both files belong to the same run.');if(mismatches.length)throw Error('HISTORY/NODE/ROUTE validation failed: '+mismatches.join('; '));if(!usable.length)throw Error('No train runs have a valid chronological history.');
+    return {trains:usable,rows:usable.reduce((sum,t)=>sum+t.events.length,0),checked,missingLinks:usable.reduce((sum,t)=>sum+t.missingLinks,0),warnings};
   }
   async function load(files,progress=()=>{}){
     const chosen=selectFiles(files),f=chosen.files;progress('Reading NODE…');const nodes=parseNodes(await f.get('NODE').text());progress('Reading LINK…');const links=parseLinks(await f.get('LINK').text(),nodes.byId);progress('Reading ROUTE…');const route=parseRoute(await f.get('ROUTE').text());progress('Reading and validating HISTORY…');const history=await parseHistory(f.get('HISTORY'),nodes.list,route,links.graph);return {name:chosen.name,nodes,links,history};

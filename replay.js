@@ -104,12 +104,13 @@ function position(train,time){
   let low=0,high=es.length;while(low<high){const middle=(low+high)>>1;if(es[middle].arrival<=time)low=middle+1;else high=middle}
   const i=low-1,e=es[i];if(!e)return null;const n=nodeOf(e.id);
   if(time<=e.departure||i===es.length-1)return {x:n.x,y:n.y,event:e,index:i};
-  const next=es[i+1],link=model.links.graph.get(e.id)?.get(next.id);if(!link)return {missing:true,from:e.id,to:next.id,event:e,next,index:i};
+  const next=es[i+1];if(next.breakBefore)return null;
+  const link=model.links.graph.get(e.id)?.get(next.id);if(!link)return {missing:true,from:e.id,to:next.id,event:e,next,index:i};
   const b=nodeOf(next.id),f=(time-e.departure)/(next.arrival-e.departure);return {x:n.x+(b.x-n.x)*f,y:n.y+(b.y-n.y)*f,event:e,next,index:i};
 }
 function buildRoute(train){
   let d='',prev=null;
-  for(const e of train.events){const n=nodeOf(e.id);d+=(prev&&model.links.graph.get(prev)?.has(e.id)?'L':'M')+n.x+' '+n.y;prev=e.id}
+  for(const e of train.events){const n=nodeOf(e.id);d+=(prev&&!e.breakBefore&&model.links.graph.get(prev)?.has(e.id)?'L':'M')+n.x+' '+n.y;prev=e.id}
   return d;
 }
 function select(symbol){
@@ -157,7 +158,7 @@ function render(){
   drawn.reverse();
   const frag=document.createDocumentFragment();
   for(const {train,p,isSel,label} of drawn){
-    const g=svg('g',{transform:`translate(${p.x} ${p.y})`,class:'train '+(train.via?'via':'frt')+(isSel?' sel':'')+(train.symbol===hovered?' hover':''),'data-train':train.symbol});
+    const g=svg('g',{transform:`translate(${p.x} ${p.y})`,class:'train '+(train.via?'via':'frt')+(train.timeWarning?' timing-warning':'')+(isSel?' sel':'')+(train.symbol===hovered?' hover':''),'data-train':train.symbol});
     if(isSel)g.append(svg('circle',{r:13*ms*u,class:'halo'}));
     g.append(svg('circle',{r:(isSel?7:5.5)*ms*u,class:'dot'}));
     if(label){const t=svg('text',{x:(isSel?11:9)*ms*u,y:3.8*ts*u,'font-size':(isSel?12:10.5)*ts*u,'stroke-width':3*u});t.textContent=train.symbol;g.append(t)}
@@ -198,11 +199,11 @@ function updateCard(sel,time){
   const {train,p}=sel,es=train.events,first=es[0].arrival,last=es[es.length-1].departure;
   $('#tcSymbol').textContent=train.symbol;const kind=$('#tcKind');kind.textContent=train.via?'VIA':'Freight';kind.className='pill '+(train.via?'via':'frt');
   let status,sub;
-  if(!p){status=time<first?'Not yet running':'Run complete';sub=time<first?'Starts '+formatTime(first):'Ended '+formatTime(last)}
+  if(!p){status=time<first?'Not yet running':time>last?'Run complete':'Timing gap';sub=time<first?'Starts '+formatTime(first):time>last?'Ended '+formatTime(last):'Conflicting events skipped'}
   else if(p.missing){status=statusText(p);sub='No direct link — not drawn'}
   else if(p.next){status=statusText(p);sub='Arrives '+clockParts(p.next.arrival).hms}
   else{status=statusText(p);sub='Departs '+clockParts(p.event.departure).hms}
-  $('#tcStatus').textContent=status;$('#tcSub').textContent=sub;
+  $('#tcStatus').textContent=status;$('#tcSub').textContent=sub+(train.timeWarning?' · Timing warning':'');
   $('#tcProgress').style.width=clamp((time-first)/((last-first)||1),0,1)*100+'%';
   $('#tcStart').textContent=formatTime(first);$('#tcEnd').textContent=formatTime(last);
 }
@@ -210,7 +211,7 @@ function updateCard(sel,time){
 /* ---------- timeline density ---------- */
 function computeDensity(){
   const B=400,diff=new Float64Array(B+1),span=(tMax-tMin)||1;
-  for(const t of model.history.trains){if(!inScope(t))continue;const a=Math.floor((t.events[0].arrival-tMin)/span*(B-1)),b=Math.floor((t.events[t.events.length-1].departure-tMin)/span*(B-1));diff[Math.max(0,a)]++;diff[Math.min(B,b+1)]--}
+  for(const t of model.history.trains){if(!inScope(t))continue;for(const interval of t.intervals){const a=Math.floor((interval.start-tMin)/span*(B-1)),b=Math.floor((interval.end-tMin)/span*(B-1));diff[Math.max(0,a)]++;diff[Math.min(B,b+1)]--}}
   const bins=new Float64Array(B);let s=0,max=1;for(let i=0;i<B;i++){s+=diff[i];bins[i]=s;max=Math.max(max,s)}density={bins,max};
 }
 function resizeDensity(){const cv=$('#density');cv.width=0;drawDensity(currentTime())}
@@ -276,6 +277,7 @@ async function loadFiles(files){
     $('#empty').hidden=true;$('#dock').hidden=false;$('#modelInfo').hidden=false;$('#collapseBtn').hidden=false;
     $('#modelName').textContent=model.name;$('#modelName').title=model.name;
     setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();
+    if(model.history.warnings.length)setInfo(true);
   }catch(error){
     setLoadStatus(error.message,false,true);
   }finally{loading=false}
@@ -284,7 +286,10 @@ function fillInfo(){
   const h=model.history,stats=[['Nodes',model.nodes.list.length],['Links',model.links.links.length],['Trains',h.trains.length],['Events',h.rows]];
   $('#stats').replaceChildren(...stats.map(([k,v])=>{const d=document.createElement('div');d.innerHTML='<dt></dt><dd></dd>';d.firstChild.textContent=k;d.lastChild.textContent=fmtN(v);return d}));
   const checks=[[fmtN(h.checked)+' events match ROUTE',false],[h.missingLinks?fmtN(h.missingLinks)+' node pairs lack a direct link':'All consecutive nodes linked',!!h.missingLinks]];
+  for(const warning of h.warnings.slice(0,10))checks.push([warning.symbol+': time goes backwards at route index '+warning.index+'; '+warning.skippedEvents+' overlapping event(s) skipped',true]);
+  if(h.warnings.length>10)checks.push([(h.warnings.length-10)+' additional train runs have timing warnings',true]);
   $('#checks').replaceChildren(...checks.map(([t,w])=>{const li=document.createElement('li');li.textContent=t;if(w)li.className='warn';return li}));
+  const button=$('#infoBtn'),count=h.warnings.length;button.classList.toggle('has-warnings',count>0);button.title=count?count+' train run(s) have timing warnings; open details':'Legend and model details';button.setAttribute('aria-label',button.title);
 }
 
 /* ---------- playback ---------- */
@@ -330,7 +335,7 @@ function setHover(symbol){if(hovered===symbol)return;hovered=symbol;if(model&&vi
 function showTip(e){
   const g=e.target.closest&&e.target.closest('[data-train]');if(!g||!model){tip.hidden=true;setHover(null);return}
   const train=model.trainBySymbol.get(g.dataset.train);setHover(train.symbol);
-  tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=train.symbol;tip.lastChild.textContent=statusText(position(train,currentTime()));
+  tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=train.symbol;tip.lastChild.textContent=statusText(position(train,currentTime()))+(train.timeWarning?' · Timing warning':'');
   tip.hidden=false;tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px';
 }
 map.addEventListener('wheel',e=>{if(!view)return;e.preventDefault();const r=map.getBoundingClientRect(),dy=e.deltaMode===1?e.deltaY*16:e.deltaY;zoomAt(e.clientX-r.left,e.clientY-r.top,Math.exp(clamp(dy,-300,300)*.0025))},{passive:false});

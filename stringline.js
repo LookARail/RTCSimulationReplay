@@ -89,7 +89,7 @@ const Stringline=(()=>{
         const e=es[i],a=dOf(e.id);if(a===null)continue;
         if(e.departure>e.arrival)parts.push([e.arrival,a,e.departure,a]);
         const nx=es[i+1];if(!nx)continue;const b=dOf(nx.id);
-        if(b!==null&&graph.get(e.id)?.has(nx.id))parts.push([e.departure,a,nx.arrival,b]);
+        if(b!==null&&!nx.breakBefore&&graph.get(e.id)?.has(nx.id))parts.push([e.departure,a,nx.arrival,b]);
       }
       if(parts.length)series.push({train,parts,t0:parts[0][0],t1:parts[parts.length-1][2]});
     }
