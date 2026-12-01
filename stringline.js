@@ -251,8 +251,8 @@ const Stringline=(()=>{
   $('#slExpand').addEventListener('click',()=>{
     const expanded=pane.classList.toggle('sl-expanded'),button=$('#slExpand');
     button.setAttribute('aria-pressed',String(expanded));
-    button.setAttribute('aria-label',expanded?'Restore half-width stringline':'Expand stringline');
-    button.title=expanded?'Restore half-width stringline':'Expand stringline';
+    button.setAttribute('aria-label',expanded?'Restore size':'Expand');
+    button.title=expanded?'Restore size':'Expand';
     schedule();
   });
   $('#slExportPdf').addEventListener('click',async()=>{
@@ -262,7 +262,7 @@ const Stringline=(()=>{
       draw();
       const from=$('#slFrom').selectedOptions[0]?.textContent||'',to=$('#slTo').selectedOptions[0]?.textContent||'';
       await window.StringlinePdf.exportView(plot,from+' → '+to+'  ·  '+formatTime(vw.t0)+' – '+formatTime(vw.t1));
-    }catch(error){window.alert('Could not export the stringline PDF: '+error.message)}
+    }catch(error){const meta=$('#slMeta');meta.textContent='PDF export failed';meta.title=error.message}
     finally{button.disabled=false}
   });
   for(const id of ['#slFrom','#slTo'])$(id).addEventListener('change',()=>setEnds($('#slFrom').value,$('#slTo').value,true));

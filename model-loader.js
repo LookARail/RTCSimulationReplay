@@ -66,11 +66,11 @@
     await forEachLine(file,line=>{
       const header=line.match(/^\s*Run-time train:\s*(\S+)/i);if(header){const symbol=header[1].toUpperCase();if(seen.has(symbol))throw Error('Duplicate HISTORY run-time train symbol: '+symbol);seen.add(symbol);current={symbol,via:/^VIA-/i.test(symbol),events:[],missingLinks:0,timeWarning:null};trains.push(current);return;}
       if(!current)return;const a=line.trim().split(/\s+/);if(a.length<=15||!/^\d+$/.test(a[0])||!/^\d+$/.test(a[1])||!/^[YN]$/.test(a[2]))return;
-      const index=Number(a[0]),nodeNumber=Number(a[1]),node=nodeList[nodeNumber-1],arrival=Number(a[8]),departure=Number(a[10]),tailDeparture=Number(a[11]);
+      const index=Number(a[0]),nodeNumber=Number(a[1]),node=nodeList[nodeNumber-1],speedMps=Number(a[7]),arrival=Number(a[8]),departure=Number(a[10]),tailDeparture=Number(a[11]);
       if(!node)throw Error('HISTORY node index '+nodeNumber+' is outside the supplied NODE file.');if(!Number.isFinite(arrival)||!Number.isFinite(departure)||departure<arrival)throw Error('Invalid HISTORY time for '+current.symbol+' at route index '+index+'.');
       const last=current.events[current.events.length-1];if(last){if(arrival<last.departure&&!current.timeWarning)current.timeWarning={symbol:current.symbol,index,previousNode:last.id,node:node.id,previousDeparture:last.departure,arrival};if(!graph.get(last.id)?.has(node.id))current.missingLinks++;}
       const expected=route.get(current.symbol+'|'+index);if(expected){checked++;if(expected.id!==node.id||expected.arrival!==arrival||expected.departure!==departure){if(mismatches.length<5)mismatches.push(current.symbol+' #'+index+': NODE '+node.id+' / ROUTE '+expected.id+', HISTORY '+arrival+'/'+departure+' / ROUTE '+expected.arrival+'/'+expected.departure);}}
-      current.events.push({id:node.id,nodeNumber,index,arrival,departure,tailDeparture});rows++;
+      current.events.push({id:node.id,nodeNumber,index,arrival,departure,tailDeparture,speedMps:Number.isFinite(speedMps)&&speedMps>=0?speedMps:null});rows++;
     });
     for(const train of trains)if(train.events.length)retainOrderedSections(train,graph);
     const usable=trains.filter(t=>t.events.length),warnings=trains.filter(t=>t.timeWarning).map(t=>t.timeWarning);
@@ -78,6 +78,16 @@
     return {trains:usable,rows:usable.reduce((sum,t)=>sum+t.events.length,0),checked,missingLinks:usable.reduce((sum,t)=>sum+t.missingLinks,0),warnings};
   }
   async function load(files,progress=()=>{}){
+    const zips=files.filter(file=>/\.zip$/i.test(file.name));
+    if(zips.length){
+      if(zips.length!==1||files.length!==1)throw Error('Choose one ZIP file, or choose the four model files separately.');
+      if(typeof JSZip==='undefined')throw Error('The ZIP reader could not be loaded.');
+      progress('Reading ZIP…');let archive;try{archive=await JSZip.loadAsync(await zips[0].arrayBuffer())}catch(_){throw Error('Could not read this ZIP file. Use a valid, unencrypted ZIP archive.')}
+      const entries=Object.values(archive.files).filter(entry=>!entry.dir&&/\.(NODE|LINK|HISTORY|ROUTE)$/i.test(entry.name)).map(entry=>({name:entry.name.split('/').pop(),entry}));
+      const selected=selectFiles(entries),extracted=[];
+      for(const ext of required){progress('Extracting '+ext+'…');const item=selected.files.get(ext);try{const bytes=await item.entry.async('uint8array');extracted.push(new File([bytes],item.name));}catch(_){throw Error('Could not extract '+item.name+' from the ZIP. Encrypted entries are not supported.')}}
+      files=extracted;
+    }
     const chosen=selectFiles(files),f=chosen.files;progress('Reading NODE…');const nodes=parseNodes(await f.get('NODE').text());progress('Reading LINK…');const links=parseLinks(await f.get('LINK').text(),nodes.byId);progress('Reading ROUTE…');const route=parseRoute(await f.get('ROUTE').text());progress('Reading and validating HISTORY…');const history=await parseHistory(f.get('HISTORY'),nodes.list,route,links.graph);return {name:chosen.name,nodes,links,history};
   }
   window.RTCModelLoader={selectFiles,parseNodes,parseLinks,parseRoute,parseHistory,load};

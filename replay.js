@@ -4,8 +4,8 @@ const GRID=28,MIN_ZOOM=1/400,MAX_ZOOM=6;
 const TZ_OFFSET=-5*3600; // RTC times are UTC; display as Eastern (fixed UTC−5, no daylight saving)
 let model=null,view=null,fitUpp=1,lastW=0,zs=0,selected=null,follow=false,playing=false,lastFrame=0,playbackTime=0,drag=null,loading=false;
 let hovered=null,scope='all',speed=300,tMin=0,tMax=1,density=null,labels=[],routePath='',colors={},panelOpen=true,listKey='',rows=new Map();
-const corridorLayer=svg('g',{class:'corridor'}),trackLayer=svg('g',{class:'tracks'}),labelLayer=svg('g',{class:'labels'}),highlightLayer=svg('g'),trainLayer=svg('g');
-map.append(corridorLayer,trackLayer,labelLayer,highlightLayer,trainLayer);
+const corridorLayer=svg('g',{class:'corridor'}),trackLayer=svg('g',{class:'tracks'}),labelLayer=svg('g',{class:'labels'}),highlightLayer=svg('g'),bodyLayer=svg('g'),trainLayer=svg('g');
+map.append(corridorLayer,trackLayer,labelLayer,highlightLayer,bodyLayer,trainLayer);
 const STATION_RE=/\bvia\b|\bstation\b|\bgare\b/i; // node names treated as stations (bolder labels)
 
 /* ---------- helpers ---------- */
@@ -100,11 +100,11 @@ function cullLabels(){
 
 /* ---------- trains ---------- */
 function position(train,time){
-  const es=train.events;if(time<es[0].arrival||time>es[es.length-1].departure)return null;
+  const es=train.events,last=es[es.length-1],end=last.bodyValid?Math.max(last.departure,last.tailDeparture):last.departure;if(time<es[0].arrival||time>end)return null;
   let low=0,high=es.length;while(low<high){const middle=(low+high)>>1;if(es[middle].arrival<=time)low=middle+1;else high=middle}
   const i=low-1,e=es[i];if(!e)return null;const n=nodeOf(e.id);
   if(time<=e.departure||i===es.length-1)return {x:n.x,y:n.y,event:e,index:i};
-  const next=es[i+1];if(next.breakBefore)return null;
+  const next=es[i+1];if(next.breakBefore)return e.bodyValid&&time<=e.tailDeparture?{x:n.x,y:n.y,event:e,index:i}:null;
   const link=model.links.graph.get(e.id)?.get(next.id);if(!link)return {missing:true,from:e.id,to:next.id,event:e,next,index:i};
   const b=nodeOf(next.id),f=(time-e.departure)/(next.arrival-e.departure);return {x:n.x+(b.x-n.x)*f,y:n.y+(b.y-n.y)*f,event:e,next,index:i};
 }
@@ -127,6 +127,12 @@ function focusTrip(symbol){
   const span=Math.max(b-a,d-c);fitBounds(a-span*.04,b+span*.04,c-span*.04,d+span*.04,fitUpp*240);updateView();render();
 }
 function syncFollow(){$('#tcFollow').setAttribute('aria-pressed',String(follow))}
+function trainSpeed(p,time){
+  const e=p.event;let speed=e.speedMps;
+  if(p.next){const next=p.next.speedMps;if(speed==null||next==null)return '';if(e.departure>e.arrival)speed=0;const duration=p.next.arrival-e.departure;const f=duration>0?clamp((time-e.departure)/duration,0,1):0;speed+=(next-speed)*f}
+  else if(e.departure>e.arrival||time>e.departure)speed=0;
+  return speed==null?'':Math.round(speed*3.6)+' km/h';
+}
 
 function render(){
   if(!model||!view)return;
@@ -151,20 +157,23 @@ function render(){
   // Greedy screen-space placement: the selected train is labelled first, then any label that doesn't collide.
   drawn.sort((a,b)=>b.isSel-a.isSel);const boxes=[],W=map.clientWidth,H=map.clientHeight;
   for(const d of drawn){
-    const sx=(d.p.x-view.x)/u,sy=(d.p.y-view.y)/u,box=[sx-7*ms,sy-8*ts,sx+(12*ms)+d.train.symbol.length*6.4*ts,sy+8*ts];
+    d.speed=trainSpeed(d.p,time);const sx=(d.p.x-view.x)/u,sy=(d.p.y-view.y)/u,chars=d.train.symbol.length+(d.speed?d.speed.length+1:0),ly=sy+(d.isSel?11:8)*ms+6*ts,box=[sx-7*ms,ly-8*ts,sx+(12*ms)+chars*6.4*ts,ly+8*ts];
     d.label=d.isSel||(box[2]>0&&box[0]<W&&box[3]>0&&box[1]<H&&!boxes.some(o=>o[0]<box[2]&&o[2]>box[0]&&o[1]<box[3]&&o[3]>box[1]));
     if(d.label)boxes.push(box);
   }
   drawn.reverse();
-  const frag=document.createDocumentFragment();
-  for(const {train,p,isSel,label} of drawn){
+  const frag=document.createDocumentFragment(),bodies=document.createDocumentFragment();
+  for(const {train,p,isSel,label,speed} of drawn){
+    const body=window.RTCTrainBody.body(train,p,time,model);
+    if(body){const section=svg('g',{class:'train-body '+(train.via?'via':'frt')+(isSel?' sel':'')+(train.timeWarning?' timing-warning':''),'data-train':train.symbol});section.append(svg('path',{d:body.path}));bodies.append(section)}
     const g=svg('g',{transform:`translate(${p.x} ${p.y})`,class:'train '+(train.via?'via':'frt')+(train.timeWarning?' timing-warning':'')+(isSel?' sel':'')+(train.symbol===hovered?' hover':''),'data-train':train.symbol});
     if(isSel)g.append(svg('circle',{r:13*ms*u,class:'halo'}));
     g.append(svg('circle',{r:(isSel?7:5.5)*ms*u,class:'dot'}));
-    if(label){const t=svg('text',{x:(isSel?11:9)*ms*u,y:3.8*ts*u,'font-size':(isSel?12:10.5)*ts*u,'stroke-width':3*u});t.textContent=train.symbol;g.append(t)}
+    // labels sit below-right of the head so they don't cover the train body or the track
+    if(label){const t=svg('text',{x:(isSel?9:7)*ms*u,y:((isSel?11:8)*ms+10*ts)*u,'font-size':(isSel?12:10.5)*ts*u,'stroke-width':3*u});t.textContent=train.symbol;if(speed){const s=svg('tspan',{class:'spd',dx:4*ts*u});s.textContent=speed;t.append(s)}g.append(t)}
     frag.append(g);
   }
-  trainLayer.replaceChildren(frag);
+  bodyLayer.replaceChildren(bodies);trainLayer.replaceChildren(frag);
 
   $('#countVia b').textContent=via;$('#countFrt b').textContent=frt;
   const m=$('#countMissing');m.hidden=!missing;m.querySelector('b').textContent=missing;m.title=missing+' active train'+(missing===1?'':'s')+' between nodes with no direct link (not drawn)';
@@ -196,7 +205,7 @@ function setPanel(open){
 
 function updateCard(sel,time){
   const card=$('#trainCard');if(!selected||!sel){card.hidden=true;return}card.hidden=false;
-  const {train,p}=sel,es=train.events,first=es[0].arrival,last=es[es.length-1].departure;
+  const {train,p}=sel,es=train.events,first=es[0].arrival,lastEvent=es[es.length-1],last=lastEvent.bodyValid?Math.max(lastEvent.departure,lastEvent.tailDeparture):lastEvent.departure;
   $('#tcSymbol').textContent=train.symbol;const kind=$('#tcKind');kind.textContent=train.via?'VIA':'Freight';kind.className='pill '+(train.via?'via':'frt');
   let status,sub;
   if(!p){status=time<first?'Not yet running':time>last?'Run complete':'Timing gap';sub=time<first?'Starts '+formatTime(first):time>last?'Ended '+formatTime(last):'Conflicting events skipped'}
@@ -245,11 +254,13 @@ function updateSlots(missing=false){
 function addFiles(files){
   if(loading)return;
   const parsed=files.map(f=>{const m=f.name.match(/^(.*)\.(NODE|LINK|HISTORY|ROUTE)$/i);return m&&{file:f,base:m[1].toUpperCase(),ext:m[2].toUpperCase()}}).filter(Boolean);
+  const zips=files.filter(file=>/\.zip$/i.test(file.name));
+  if(!parsed.length&&zips.length){if(zips.length!==1){setLoadStatus('Choose one ZIP file',false,true);return}void loadFiles(zips);return}
   if(!parsed.length){setLoadStatus('No .NODE, .LINK, .HISTORY or .ROUTE files found',false,true);updateSlots(true);return}
   const bases=new Set(parsed.map(p=>p.base));
   // A full set arrived at once (e.g. a dropped folder): let the loader pick and validate it.
   if([...bases].some(b=>EXTS.every(x=>parsed.some(p=>p.base===b&&p.ext===x)))){
-    pending=new Map(parsed.filter(p=>p.base===parsed[0].base).map(p=>[p.ext,p.file]));updateSlots();void loadFiles(files);return;
+    pending=new Map(parsed.filter(p=>p.base===parsed[0].base).map(p=>[p.ext,p.file]));updateSlots();void loadFiles(parsed.map(p=>p.file));return;
   }
   if(bases.size>1){setLoadStatus('These files come from different models',false,true);return}
   const base=parsed[0].base;if(base!==pendingBase){pending=new Map();pendingBase=base}
@@ -269,15 +280,15 @@ async function loadFiles(files){
     await new Promise(r=>setTimeout(r,20));
     const loaded=await window.RTCModelLoader.load(files,msg=>setLoadStatus(msg.replace(/…$/,'')+'…',true));
     if(playing)togglePlay();model=loaded;selected=null;hovered=null;follow=false;routePath='';listKey='';rows=new Map();
+    for(const train of model.history.trains)window.RTCTrainBody.prepare(train);
     model.trainBySymbol=new Map(model.history.trains.map(t=>[t.symbol,t]));
-    tMin=Infinity;tMax=-Infinity;for(const t of model.history.trains)for(const e of t.events){tMin=Math.min(tMin,e.arrival);tMax=Math.max(tMax,e.departure)}
+    tMin=Infinity;tMax=-Infinity;for(const t of model.history.trains)for(const e of t.events){tMin=Math.min(tMin,e.arrival);tMax=Math.max(tMax,e.departure,e.bodyValid?e.tailDeparture:e.departure)}
     tMin=Math.floor(tMin);tMax=Math.ceil(tMax);
     const slider=$('#time');slider.min=tMin;slider.max=tMax;slider.value=tMin;playbackTime=tMin;
     $('#start').textContent=formatTime(tMin);$('#end').textContent=formatTime(tMax);
     $('#empty').hidden=true;$('#dock').hidden=false;$('#modelInfo').hidden=false;$('#collapseBtn').hidden=false;
     $('#modelName').textContent=model.name;$('#modelName').title=model.name;
     setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();
-    if(model.history.warnings.length)setInfo(true);
   }catch(error){
     setLoadStatus(error.message,false,true);
   }finally{loading=false}
@@ -286,10 +297,14 @@ function fillInfo(){
   const h=model.history,stats=[['Nodes',model.nodes.list.length],['Links',model.links.links.length],['Trains',h.trains.length],['Events',h.rows]];
   $('#stats').replaceChildren(...stats.map(([k,v])=>{const d=document.createElement('div');d.innerHTML='<dt></dt><dd></dd>';d.firstChild.textContent=k;d.lastChild.textContent=fmtN(v);return d}));
   const checks=[[fmtN(h.checked)+' events match ROUTE',false],[h.missingLinks?fmtN(h.missingLinks)+' node pairs lack a direct link':'All consecutive nodes linked',!!h.missingLinks]];
-  for(const warning of h.warnings.slice(0,10))checks.push([warning.symbol+': time goes backwards at route index '+warning.index+'; '+warning.skippedEvents+' overlapping event(s) skipped',true]);
-  if(h.warnings.length>10)checks.push([(h.warnings.length-10)+' additional train runs have timing warnings',true]);
   $('#checks').replaceChildren(...checks.map(([t,w])=>{const li=document.createElement('li');li.textContent=t;if(w)li.className='warn';return li}));
-  const button=$('#infoBtn'),count=h.warnings.length;button.classList.toggle('has-warnings',count>0);button.title=count?count+' train run(s) have timing warnings; open details':'Legend and model details';button.setAttribute('aria-label',button.title);
+  if(h.warnings.length){
+    const li=document.createElement('li'),more=document.createElement('details'),title=document.createElement('summary'),list=document.createElement('ul');li.className='warn';
+    title.textContent=h.warnings.length+(h.warnings.length===1?' train':' trains')+' with conflicting times';
+    list.append(...h.warnings.map(w=>{const row=document.createElement('li'),b=document.createElement('b');b.textContent=w.symbol;row.append(b,'Route index '+w.index+' · '+w.skippedEvents+(w.skippedEvents===1?' event':' events')+' skipped');return row}));
+    more.append(title,list);li.append(more);$('#checks').append(li);
+  }
+  const button=$('#infoBtn'),count=h.warnings.length;button.classList.toggle('has-warnings',count>0);button.title=count?count+(count===1?' train':' trains')+' with conflicting times':'Legend and model details';button.setAttribute('aria-label',button.title);
 }
 
 /* ---------- playback ---------- */
@@ -320,6 +335,7 @@ $('#zoomIn').addEventListener('click',()=>zoomAt(map.clientWidth/2,map.clientHei
 $('#zoomOut').addEventListener('click',()=>zoomAt(map.clientWidth/2,map.clientHeight/2,1.6));
 $('#time').addEventListener('input',()=>{playbackTime=currentTime();render()});
 $('#play').addEventListener('click',togglePlay);
+$('#rewind').addEventListener('click',()=>{if(model){setTime(currentTime()-10);lastFrame=0}});
 $('#tcClose').addEventListener('click',()=>select(null));
 $('#tcFollow').addEventListener('click',()=>{follow=!follow;syncFollow();render()});
 
@@ -379,4 +395,7 @@ addEventListener('keydown',e=>{
   else if(e.key==='-'||e.key==='_')$('#zoomOut').click();
 });
 
-readColors();matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{readColors();render()});
+function updateTheme(theme){document.documentElement.dataset.theme=theme;const b=$('#themeBtn'),label=theme==='dark'?'Light theme':'Dark theme';b.title=label;b.setAttribute('aria-label',label);readColors();render()}
+$('#themeBtn').addEventListener('click',()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';try{localStorage.setItem('rtc-theme',theme)}catch(_){}updateTheme(theme)});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',e=>{let saved;try{saved=localStorage.getItem('rtc-theme')}catch(_){}if(!saved)updateTheme(e.matches?'dark':'light')});
+updateTheme(document.documentElement.dataset.theme);
