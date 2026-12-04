@@ -36,6 +36,7 @@
     </button>
   </div>
   <div id="panelBody" class="panel-body" hidden>
+    <label id="seedControl" class="seed-control" hidden><span>Simulation seed</span><select id="seedSelect" aria-label="Simulation seed"></select></label>
     <div id="scope" class="seg" role="group" aria-label="Trains">
       <button type="button" data-v="all" aria-pressed="true">All</button>
       <button type="button" data-v="via" aria-pressed="false"><i class="dot via"></i>VIA</button>
@@ -111,11 +112,13 @@
     <li data-ext="HISTORY"><i></i>.HISTORY</li>
     <li data-ext="ROUTE"><i></i>.ROUTE</li>
   </ul>
+  <label id="seedPrompt" class="seed-prompt" hidden><span>Simulation seed</span><select id="seedChoice" aria-label="Choose simulation seed"></select></label>
   <div class="empty-actions">
     <button id="pickFiles" class="btn primary" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3"/></svg>
       Select files
     </button>
+    <button id="loadSeed" class="btn primary" type="button" hidden>Load seed</button>
   </div>
   <p id="loadStatus" class="load-status" role="status"></p>
 </section>

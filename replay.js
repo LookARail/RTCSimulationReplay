@@ -243,11 +243,12 @@ async function filesFromDrop(dt){
   for(const e of entries)await walk(e);return out;
 }
 /* File slots: files can arrive in one go (drop folder / select all) or a few at a time. */
-const EXTS=['NODE','LINK','HISTORY','ROUTE'];let pending=new Map(),pendingBase=null;
+const EXTS=['NODE','LINK','HISTORY','ROUTE'];let pending=new Map(),pendingFiles=new Map(),pendingCatalog=null,activeCatalog=null,activeSeed=null;
 function showOpen(open){
   $('#empty').hidden=!open;$('#emptyClose').hidden=!model;
-  if(open){pending=new Map();pendingBase=null;updateSlots();setLoadStatus('',false)}
+  if(open){pending=new Map();pendingFiles=new Map();pendingCatalog=null;$('#seedPrompt').hidden=true;$('#loadSeed').hidden=true;updateSlots();setLoadStatus('',false)}
 }
+function fillSeeds(select,catalog,selected){select.replaceChildren(...catalog.candidates.map(candidate=>{const option=document.createElement('option');option.value=candidate.id;option.textContent=candidate.label;option.selected=candidate.id===selected;return option}))}
 function updateSlots(missing=false){
   for(const li of $$('#slots li')){const ok=pending.has(li.dataset.ext);li.classList.toggle('ok',ok);li.classList.toggle('miss',missing&&!ok);li.title=ok?pending.get(li.dataset.ext).name:''}
 }
@@ -258,15 +259,14 @@ function addFiles(files){
   if(!parsed.length&&zips.length){if(zips.length!==1){setLoadStatus('Choose one ZIP file',false,true);return}void loadFiles(zips);return}
   if(!parsed.length){setLoadStatus('No .NODE, .LINK, .HISTORY or .ROUTE files found',false,true);updateSlots(true);return}
   const bases=new Set(parsed.map(p=>p.base));
+  if(parsed.length>1){try{if(window.RTCModelLoader.findCandidates(parsed.map(p=>p.file)).length){void loadFiles(parsed.map(p=>p.file));return}}catch(error){setLoadStatus(error.message,false,true);return}}
   // A full set arrived at once (e.g. a dropped folder): let the loader pick and validate it.
   if([...bases].some(b=>EXTS.every(x=>parsed.some(p=>p.base===b&&p.ext===x)))){
     pending=new Map(parsed.filter(p=>p.base===parsed[0].base).map(p=>[p.ext,p.file]));updateSlots();void loadFiles(parsed.map(p=>p.file));return;
   }
-  if(bases.size>1){setLoadStatus('These files come from different models',false,true);return}
-  const base=parsed[0].base;if(base!==pendingBase){pending=new Map();pendingBase=base}
-  for(const p of parsed)pending.set(p.ext,p.file);updateSlots();
+  for(const p of parsed){pending.set(p.ext,p.file);pendingFiles.set(p.file.name.toUpperCase(),p.file)}updateSlots();
   const missing=EXTS.filter(x=>!pending.has(x));
-  if(!missing.length){void loadFiles([...pending.values()]);return}
+  if(!missing.length){const files=[...pendingFiles.values()];try{if(window.RTCModelLoader.findCandidates(files).length){void loadFiles(files);return}}catch(error){setLoadStatus(error.message,false,true);return}setLoadStatus('No matching model and run found in the selected files',false,true);return}
   setLoadStatus('Still need '+missing.map(x=>'.'+x).join(', '),false);updateSlots(true);
 }
 function setLoadStatus(msg,busy,err){
@@ -274,11 +274,16 @@ function setLoadStatus(msg,busy,err){
   if(msg&&!busy&&$('#empty').hidden){$('#empty').hidden=false;$('#emptyClose').hidden=!model}
   if(model)$('#modelName').textContent=busy?msg:model.name;
 }
-async function loadFiles(files){
-  if(!files.length||loading)return;loading=true;setLoadStatus('Reading model…',true);
+async function loadFiles(files,seedId=null,switching=false){
+  if(loading||(!files&&!seedId))return;loading=true;$('#seedSelect').disabled=true;setLoadStatus('Reading model…',true);
   try{
     await new Promise(r=>setTimeout(r,20));
-    const loaded=await window.RTCModelLoader.load(files,msg=>setLoadStatus(msg.replace(/…$/,'')+'…',true));
+    const progress=msg=>setLoadStatus(msg.replace(/…$/,'')+'…',true);
+    const catalog=files?await window.RTCModelLoader.discover(files,progress):(switching?activeCatalog:pendingCatalog);
+    if(!catalog)throw Error('Select the model files again.');
+    if(!seedId&&catalog.candidates.length>1){pendingCatalog=catalog;fillSeeds($('#seedChoice'),catalog,catalog.candidates[0].id);$('#seedPrompt').hidden=false;$('#loadSeed').hidden=false;setLoadStatus('',false);return}
+    const candidate=seedId?catalog.candidates.find(c=>c.id===seedId):catalog.candidates[0];if(!candidate)throw Error('The selected seed is no longer available.');
+    const loaded=await window.RTCModelLoader.loadCandidate(candidate,progress);
     if(playing)togglePlay();model=loaded;selected=null;hovered=null;follow=false;routePath='';listKey='';rows=new Map();
     for(const train of model.history.trains)window.RTCTrainBody.prepare(train);
     model.trainBySymbol=new Map(model.history.trains.map(t=>[t.symbol,t]));
@@ -288,11 +293,15 @@ async function loadFiles(files){
     $('#start').textContent=formatTime(tMin);$('#end').textContent=formatTime(tMax);
     $('#empty').hidden=true;$('#dock').hidden=false;$('#modelInfo').hidden=false;$('#collapseBtn').hidden=false;
     $('#modelName').textContent=model.name;$('#modelName').title=model.name;
+    activeCatalog=catalog;activeSeed=candidate.id;$('#seedControl').hidden=catalog.candidates.length<2;if(catalog.candidates.length>1)fillSeeds($('#seedSelect'),catalog,activeSeed);
     setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();
   }catch(error){
+    if(switching&&activeSeed)$('#seedSelect').value=activeSeed;
     setLoadStatus(error.message,false,true);
-  }finally{loading=false}
+  }finally{loading=false;$('#seedSelect').disabled=false}
 }
+$('#loadSeed').addEventListener('click',()=>void loadFiles(null,$('#seedChoice').value));
+$('#seedSelect').addEventListener('change',()=>void loadFiles(null,$('#seedSelect').value,true));
 function fillInfo(){
   const h=model.history,stats=[['Nodes',model.nodes.list.length],['Links',model.links.links.length],['Trains',h.trains.length],['Events',h.rows]];
   $('#stats').replaceChildren(...stats.map(([k,v])=>{const d=document.createElement('div');d.innerHTML='<dt></dt><dd></dd>';d.firstChild.textContent=k;d.lastChild.textContent=fmtN(v);return d}));

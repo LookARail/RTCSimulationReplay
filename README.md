@@ -4,7 +4,7 @@ A browser-based replay of RTC simulation history on the modeled track schematic.
 
 The stringline pane can be expanded to cover the map or returned to its side-by-side size. Its PDF button downloads the currently visible chart as a single landscape page; the PDF is generated locally in the browser. Double-click the chart to restore its full time and distance range.
 
-Drag a model folder or ZIP archive onto the page, or select its matching `.NODE`, `.LINK`, `.HISTORY`, and `.ROUTE` files. Separate files can be added a few at a time; a ZIP must contain one complete matching set, including in nested folders. The network and internal node mapping are derived from those files, and HISTORY records are checked against ROUTE before replay. Files are extracted and processed locally in the browser and are not uploaded.
+Drag a model folder or ZIP archive onto the page, or select its matching `.NODE`, `.LINK`, `.HISTORY`, and `.ROUTE` files. Separate files can be added a few at a time; ZIP files may contain the model files in nested folders. When several runs are present, choose a seed and switch between them using the selector in the train panel. Seeded HISTORY and ROUTE files can share their model's NODE and LINK files. The network and internal node mapping are derived from those files, and HISTORY records are checked against ROUTE before replay. Files are extracted and processed locally in the browser and are not uploaded.
 
 If a train's HISTORY times move backwards, the replay keeps consistent stretches, skips overlapping conflicting events, and marks the run with a timing warning. Separate stretches are never joined across the gap. A NODE/HISTORY/ROUTE mismatch still prevents the model from loading.
 
