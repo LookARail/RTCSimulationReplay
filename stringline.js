@@ -238,7 +238,8 @@ const Stringline=(()=>{
     pane.dataset.from=ends[0];pane.dataset.to=ends[1];if(open)setEnds(ends[0],ends[1]);
   }
   function setOpen(v){
-    open=!!v&&!!model&&!$('#stringlineBtn').disabled;pane.hidden=!open;document.body.classList.toggle('sl-open',open);
+    if(v&&typeof Occupancy!=='undefined'&&Occupancy.open)Occupancy.close();
+    open=!!v&&!!model&&!$('#stringlineBtn').disabled;pane.hidden=!open;document.body.classList.toggle('sl-open',open||(typeof Occupancy!=='undefined'&&Occupancy.open));
     const b=$('#stringlineBtn');b.setAttribute('aria-pressed',String(open));b.setAttribute('aria-label',open?'Hide stringline':'Show stringline');
     if(!open){corridorLayer.replaceChildren();return}
     if(!vw)setEnds(pane.dataset.from,pane.dataset.to);else{frameCorridor();draw()}
@@ -317,5 +318,5 @@ const Stringline=(()=>{
   new ResizeObserver(()=>schedule()).observe(plot);
   new ResizeObserver(()=>root.style.setProperty('--dock-h',$('#dock').offsetHeight+'px')).observe($('#dock'));
 
-  return {sync,onModel,refresh,toggle:()=>setOpen(!open),get open(){return open}};
+  return {sync,onModel,refresh,toggle:()=>setOpen(!open),close:()=>setOpen(false),get open(){return open}};
 })();

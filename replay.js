@@ -4,8 +4,8 @@ const GRID=28,MIN_ZOOM=1/400,MAX_ZOOM=6;
 const TZ_OFFSET=-5*3600; // RTC times are UTC; display as Eastern (fixed UTC−5, no daylight saving)
 let model=null,view=null,fitUpp=1,lastW=0,zs=0,selected=null,follow=false,playing=false,lastFrame=0,playbackTime=0,drag=null,loading=false;
 let hovered=null,scope='all',speed=300,tMin=0,tMax=1,density=null,labels=[],routePath='',colors={},panelOpen=true,listKey='',rows=new Map();
-const corridorLayer=svg('g',{class:'corridor'}),graphicsUnder=svg('g',{class:'model-graphics'}),trackLayer=svg('g',{class:'tracks'}),graphicsOver=svg('g',{class:'model-graphics'}),labelLayer=svg('g',{class:'labels'}),highlightLayer=svg('g'),bodyLayer=svg('g'),trainLayer=svg('g');
-map.append(corridorLayer,graphicsUnder,trackLayer,graphicsOver,labelLayer,highlightLayer,bodyLayer,trainLayer);
+const corridorLayer=svg('g',{class:'corridor'}),graphicsUnder=svg('g',{class:'model-graphics'}),trackLayer=svg('g',{class:'tracks'}),graphicsOver=svg('g',{class:'model-graphics'}),occupancyHitLayer=svg('g',{class:'occ-map-hits'}),labelLayer=svg('g',{class:'labels'}),highlightLayer=svg('g'),bodyLayer=svg('g'),trainLayer=svg('g');
+map.append(corridorLayer,graphicsUnder,trackLayer,graphicsOver,occupancyHitLayer,labelLayer,highlightLayer,bodyLayer,trainLayer);
 // RTC's 16 colour codes, softened to sit with the map palette; yellow (15) is deliberately replaced.
 const RTC_COLORS=['#46525e','#4d6290','#5d8c6a','#4f8789','#8b5c5c','#7c6491','#8a8558','#b3bcc5','#8a959f','#6a8ec6','#84b08d','#7db2ba','#c67c7c','#b384b6','#cc9a68','var(--graphic-yellow)','#e9eef2'];
 const STATION_RE=/\bvia\b|\bstation\b|\bgare\b/i; // node names treated as stations (bolder labels)
@@ -40,7 +40,7 @@ const textScale=()=>clamp(1+.08*zs,1,1.5);
 const markerScale=()=>clamp(1+.14*zs,.9,1.9);
 /* Map area not covered by floating UI, in screen px. */
 function insets(){
-  const W=map.clientWidth,H=map.clientHeight,ins={left:32,top:32,right:W-$('.controls').getBoundingClientRect().left+16,bottom:32},p=$('#panel').getBoundingClientRect(),d=$('#dock'),sl=$('#stringline');
+  const W=map.clientWidth,H=map.clientHeight,ins={left:32,top:32,right:W-$('.controls').getBoundingClientRect().left+16,bottom:32},p=$('#panel').getBoundingClientRect(),d=$('#dock'),sl=!$('#occupancy').hidden?$('#occupancy'):$('#stringline');
   if(isNarrow())ins.top=p.bottom+16;else if(panelOpen&&model)ins.left=p.right+24;else ins.top=Math.max(ins.top,p.bottom+16);
   if(!d.hidden)ins.bottom=H-d.getBoundingClientRect().top+16;
   if(!$('#trainCard').hidden&&isNarrow())ins.bottom=H-$('#trainCard').getBoundingClientRect().top+16;
@@ -180,6 +180,7 @@ function render(){
   $('#countVia').hidden=scope==='freight';$('#countFrt').hidden=scope==='via';
   updateList(active);updateCard(sel,time);drawDensity(time);
   Stringline.sync(time);
+  Occupancy.sync(time);
 }
 
 /* ---------- active train list (rows are reused so clicks and hover survive playback) ---------- */
@@ -295,7 +296,7 @@ async function loadFiles(files,seedId=null,switching=false){
     $('#empty').hidden=true;$('#dock').hidden=false;$('#modelInfo').hidden=false;$('#collapseBtn').hidden=false;
     $('#modelName').textContent=model.name;$('#modelName').title=model.name;
     activeCatalog=catalog;activeSeed=candidate.id;pending=new Map();pendingFiles=new Map();$('#seedControl').hidden=catalog.candidates.length<2;if(catalog.candidates.length>1)fillSeeds($('#seedSelect'),catalog,activeSeed);
-    setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();
+    setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();Occupancy.onModel();
   }catch(error){
     if(switching&&activeSeed)$('#seedSelect').value=activeSeed;
     setLoadStatus(error.message,false,true);
@@ -336,7 +337,7 @@ $('#emptyClose').addEventListener('click',()=>showOpen(false));
 $('#files').addEventListener('change',e=>{const files=[...e.target.files];e.target.value='';addFiles(files)});
 $('#collapseBtn').addEventListener('click',()=>setPanel(!panelOpen));
 
-$('#scope').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;scope=b.dataset.v;setPressed($('#scope'),scope);if(model){computeDensity();Stringline.refresh();render()}});
+$('#scope').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;scope=b.dataset.v;setPressed($('#scope'),scope);if(model){computeDensity();Stringline.refresh();Occupancy.refresh();render()}});
 $('#speed').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;speed=Number(b.dataset.v);setPressed($('#speed'),speed)});
 $('#search').addEventListener('input',()=>render());
 $('#trainList').addEventListener('click',e=>{const li=e.target.closest('li[data-train]');if(!li)return;if(isNarrow())setPanel(false);focusTrip(li.dataset.train)});
@@ -371,8 +372,8 @@ function showTip(e){
 map.addEventListener('wheel',e=>{if(!view)return;e.preventDefault();const r=map.getBoundingClientRect(),dy=e.deltaMode===1?e.deltaY*16:e.deltaY;zoomAt(e.clientX-r.left,e.clientY-r.top,Math.exp(clamp(dy,-300,300)*.0025))},{passive:false});
 map.addEventListener('dblclick',e=>{if(!view)return;const r=map.getBoundingClientRect();zoomAt(e.clientX-r.left,e.clientY-r.top,e.shiftKey?2:.5)});
 map.addEventListener('pointerdown',e=>{
-  if(!view||e.button!==0)return;const g=e.target.closest&&e.target.closest('[data-train]');
-  drag={x:e.clientX,y:e.clientY,view:{...view},moved:false,train:g?g.dataset.train:null};map.setPointerCapture(e.pointerId);tip.hidden=true;
+  if(!view||e.button!==0)return;const g=e.target.closest&&e.target.closest('[data-train]'),section=!g&&e.target.closest&&e.target.closest('[data-occ-section]');
+  drag={x:e.clientX,y:e.clientY,view:{...view},moved:false,train:g?g.dataset.train:null,section:section?Number(section.dataset.occSection):null};map.setPointerCapture(e.pointerId);tip.hidden=true;
 });
 map.addEventListener('pointermove',e=>{
   if(!drag){showTip(e);return}
@@ -380,7 +381,7 @@ map.addEventListener('pointermove',e=>{
   if(!drag.moved){drag.moved=true;map.classList.add('dragging');if(follow){follow=false;syncFollow()}}
   const u=upp();view.x=drag.view.x-dx*u;view.y=drag.view.y-dy*u;updateView();
 });
-map.addEventListener('pointerup',()=>{if(drag&&!drag.moved&&(drag.train||selected))select(drag.train);drag=null;map.classList.remove('dragging')});
+map.addEventListener('pointerup',()=>{if(drag&&!drag.moved){if(drag.section!==null)Occupancy.reveal(drag.section);else if(drag.train||selected)select(drag.train)}drag=null;map.classList.remove('dragging')});
 map.addEventListener('pointercancel',()=>{drag=null;map.classList.remove('dragging')});
 map.addEventListener('pointerleave',()=>{tip.hidden=true;setHover(null)});
 
