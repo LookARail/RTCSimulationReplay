@@ -113,6 +113,22 @@ body.sl-open .info{right:calc(var(--sl-w) + 84px)}
 .occ-bar.sel{opacity:1;background:var(--sel);z-index:3}
 .occ-now{position:absolute;left:var(--occ-now);top:0;bottom:0;width:1.5px;background:var(--text);opacity:.55;pointer-events:none}
 .occ-summary{flex:none;padding:8px 2px 3px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+/* Train stops reuses the occupancy grid; the three right-hand columns are fixed. */
+.stops-grid .occ-row{grid-template-columns:150px var(--occ-width) 58px 56px 62px}
+.stops-grid .occ-util{padding:0 6px;white-space:nowrap}
+.stops-grid .stops-stop{right:118px}.stops-grid .stops-pct{right:62px}.stops-grid .stops-trip{right:0}
+.stops-grid .stops-pct,.stops-grid .stops-trip{border-left:0}
+.stops-name{font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis}
+.stops-bar{position:absolute;height:12px;min-width:2px;padding:0;border:0;border-radius:3px;cursor:pointer;color:var(--frt);transition:opacity .12s}
+.stops-bar.via{color:var(--via)}
+.stops-active{background:transparent;border:1px solid currentColor;opacity:.5}
+.stops-dwell{z-index:1;border:1px solid currentColor;background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 4px);opacity:.88}
+.stops-delay{z-index:1;background:currentColor;opacity:.88}
+.has-sel .stops-bar{opacity:.5}.has-sel .stops-active{opacity:.35}
+.stops-bar.hover,.stops-bar:focus-visible{opacity:1;outline:2px solid var(--text);outline-offset:1px;z-index:2}
+.stops-bar.sel{opacity:1;color:var(--sel);z-index:3}
+.ln.stops-key-dwell{height:8px;border:1px solid var(--muted);background:repeating-linear-gradient(135deg,var(--muted) 0 1px,transparent 1px 4px)}
+.ln.stops-key-delay{height:8px;background:var(--muted)}
 .occ-map-hits .occ-map-visible{stroke:var(--occ-siding);stroke-width:calc(var(--tw) + 1.5px);vector-effect:non-scaling-stroke;stroke-linecap:round;pointer-events:none}
 .occ-map-hits .occ-map-hit{stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke;pointer-events:stroke;cursor:pointer}
 .ln.occ-siding-key{background:var(--occ-siding);height:4px}

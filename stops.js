@@ -1,0 +1,139 @@
+"use strict";
+/* Train stops pane: one row per trip (runs grouped only by a unique TRAIN match), showing when each run was
+   moving, dwelling and delayed. Shares the model, clock, filter, selection and hover with the map. */
+const Stops=(()=>{
+  const pane=$('#stops'),scroll=$('#stopsScroll'),grid=$('#stopsGrid'),meta=$('#stopsMeta'),summary=$('#stopsSummary'),button=$('#stopsBtn');
+  const LEFT=150,RIGHT=176,ROW=34,LANE=16,MAX_ZOOM=512;
+  const STEPS=[60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,345600];
+  let open=false,data={groups:[],invalidEvents:[]},subdivisions=[],selectedSubs=new Set(),rows=[],bars=[],zoom=2,plotWidth=1,sortKey='name',sortDir=1;
+  let frame=0,pendingAnchor=null,lastSel,lastHover;
+  const span=()=>Math.max(1,tMax-tMin),available=()=>Math.max(100,scroll.clientWidth-LEFT-RIGHT);
+  const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+  const inFilter=train=>scope==='all'||(scope==='via')===train.via;
+  // 9h 05m · 40m · 35s
+  function dur(seconds){seconds=Math.max(0,Math.round(seconds));const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60);return h?h+'h '+pad2(m)+'m':m?m+'m':seconds?seconds+'s':'0'}
+
+  /* ---------- statistics and sorting ---------- */
+  function updateStatistics(){
+    if(!open)return;let total=0;
+    for(const row of rows){const v=RTCStopData.averageMetrics(row.view);row.values=v;row.stop.textContent=dur(v.stop);row.pct.textContent=v.ratio==null?'—':(v.ratio*100).toFixed(1)+'%';row.trip.textContent=dur(v.trip);total+=v.totalStop}
+    sortRows();summary.textContent=rows.length?'Total stop delay '+dur(total):'No trips in the selected subdivisions';
+  }
+  function sortRows(){
+    const sorted=rows.slice().sort((a,b)=>{const name=a.group.symbol.localeCompare(b.group.symbol,undefined,{numeric:true});if(sortKey==='name')return sortDir*name;const x=a.values[sortKey],y=b.values[sortKey];if(x==null||y==null)return x==null?(y==null?name:1):-1;return sortDir*(x-y)||name});
+    if(sorted.some((r,i)=>r!==rows[i])){const top=scroll.scrollTop;for(const row of sorted)grid.append(row.element);rows=sorted;scroll.scrollTop=top}
+  }
+  function setSort(key){if(sortKey===key)sortDir=-sortDir;else{sortKey=key;sortDir=key==='name'?1:-1}draw()}
+
+  /* ---------- subdivision picker ---------- */
+  function updatePicker(){
+    const list=$('#stopsSubList');list.replaceChildren();
+    for(const sub of subdivisions){const label=el('label'),input=document.createElement('input');input.type='checkbox';input.checked=selectedSubs.has(sub);input.addEventListener('change',()=>{if(input.checked)selectedSubs.add(sub);else selectedSubs.delete(sub);applySubdivisions(true)});label.append(input,el('span',null,sub||'Unspecified'));list.append(label)}
+    const chosen=[...selectedSubs].map(s=>s||'Unspecified');
+    $('#stopsSubSummary').textContent=!chosen.length?'None':chosen.length===subdivisions.length?'All subdivisions':chosen.length<=2?chosen.join(', '):chosen.length+' selected';
+  }
+  function applySubdivisions(save){if(save)try{localStorage.setItem('rtc-stops-subdivisions',JSON.stringify([...selectedSubs]))}catch(_){}updatePicker();if(open){scroll.scrollTop=0;draw()}}
+
+  /* ---------- chart ---------- */
+  // Same time grid as the occupancy pane: HH:MM on the Eastern clock, "Day N" at midnight.
+  function ticks(){
+    const pxPerSec=plotWidth/span(),step=STEPS.find(s=>s*pxPerSec>=72)||STEPS[STEPS.length-1],out=[];
+    for(let k=Math.ceil((tMin+TZ_OFFSET)/step)*step;k-TZ_OFFSET<=tMax;k+=step){const t=k-TZ_OFFSET,c=clockParts(t),day=mod(k,86400)===0;out.push({x:(t-tMin)/span()*100,label:day?'Day '+c.day:c.hms.slice(0,5),day})}
+    return out;
+  }
+  function sortButton(key,text){const b=el('button','occ-sort',text+(sortKey===key?(sortDir>0?' ▲':' ▼'):''));b.type='button';b.addEventListener('click',()=>setSort(key));return b}
+  function draw(){
+    if(!open||!model)return;const oldLeft=scroll.scrollLeft,oldTop=scroll.scrollTop;
+    plotWidth=Math.max(available(),available()*zoom);grid.style.setProperty('--occ-width',plotWidth+'px');grid.replaceChildren();rows=[];bars=[];
+    const head=el('div','occ-row occ-head'),corner=el('div','occ-label'),timeline=el('div','occ-time');corner.append(sortButton('name','Train'));
+    const cell=(cls,b)=>{const c=el('div','occ-util '+cls);if(b)c.append(b);return c};
+    const marks=ticks();for(const m of marks){const tick=el('span','occ-tick'+(m.day?' day':''),m.label);tick.style.left=m.x+'%';timeline.append(tick)}
+    head.append(corner,timeline,cell('stops-stop',sortButton('stop','Stop')),cell('stops-pct',sortButton('ratio','Stop %')),cell('stops-trip',sortButton('trip','Trip')));grid.append(head);
+    for(const group of data.groups){
+      const view=RTCStopData.filtered(group,selectedSubs,inFilter),runs=view.runs;if(!runs.length)continue;
+      const row=el('div','occ-row'),label=el('div','occ-label stops-name',group.symbol),area=el('div','occ-time occ-track');
+      area.addEventListener('click',e=>{if(e.target.closest('.stops-bar'))return;const r=area.getBoundingClientRect();if(r.width)setTime(tMin+clamp((e.clientX-r.left)/r.width,0,1)*span())});
+      for(const m of marks){const line=el('i','occ-gridline'+(m.day?' day':''));line.style.left=m.x+'%';area.append(line)}
+      // runs of one trip that overlap in time get their own lane
+      const ends=[],lane=new Map();
+      for(const train of runs.slice().sort((a,b)=>a.events[0].arrival-b.events[0].arrival)){const start=train.events[0].arrival;let i=ends.findIndex(end=>end<=start);if(i<0)i=ends.length;ends[i]=train.events[train.events.length-1].departure;lane.set(train,i)}
+      const height=Math.max(ROW,ends.length*LANE+10),add=(start,end,train,cls,info)=>{
+        if(end<start)return;const b=el('button','stops-bar '+cls+' '+(train.via?'via':'frt'));b.type='button';b.dataset.i=bars.length;
+        b.style.left=((start-tMin)/span()*100)+'%';b.style.width=Math.max(.02,(end-start)/span()*100)+'%';
+        b.style.top=(ends.length===1?(height-12)/2:5+lane.get(train)*LANE)+'px';b.setAttribute('aria-label',train.symbol);
+        area.append(b);bars.push({el:b,train,start,end,info});
+      };
+      for(const a of view.active)add(a.start,a.end,a.train,'stops-active',null);
+      for(const s of view.nodeIntervals){const split=s.start+s.dwellSeconds;if(s.dwellSeconds>0)add(s.start,split,s.train,'stops-dwell',s);if(s.seconds>0)add(split,s.end,s.train,'stops-delay',s)}
+      row.style.height=height+'px';area.append(el('i','occ-now'));
+      const stop=el('div','occ-util stops-stop'),pct=el('div','occ-util stops-pct'),trip=el('div','occ-util stops-trip');
+      row.append(label,area,stop,pct,trip);grid.append(row);rows.push({group,view,element:row,stop,pct,trip,values:{stop:0,trip:0,ratio:null}});
+    }
+    meta.textContent=rows.length+(rows.length===1?' trip':' trips');
+    scroll.scrollLeft=oldLeft;scroll.scrollTop=oldTop;lastSel=lastHover=undefined;sync(currentTime());updateStatistics();
+  }
+  function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();if(pendingAnchor){scroll.scrollLeft=pendingAnchor.t*plotWidth-pendingAnchor.x;pendingAnchor=null}})}
+  function zoomAt(x,factor){if(!pendingAnchor)pendingAnchor={x,t:(scroll.scrollLeft+x)/plotWidth};zoom=clamp(zoom*factor,1,MAX_ZOOM);schedule()}
+  function paint(){
+    grid.classList.toggle('has-sel',bars.some(b=>b.train.symbol===selected));
+    for(const b of bars){b.el.classList.toggle('sel',b.train.symbol===selected);b.el.classList.toggle('hover',b.train.symbol===hovered)}
+  }
+  function sync(time){
+    if(!open||!model)return;grid.style.setProperty('--occ-now',((time-tMin)/span()*100)+'%');
+    if(selected!==lastSel||hovered!==lastHover){lastSel=selected;lastHover=hovered;paint()}
+  }
+  function setOpen(value){
+    if(value&&Stringline.open)Stringline.close();if(value&&Occupancy.open)Occupancy.close();
+    open=!!value&&!!model&&data.groups.length>0;pane.hidden=!open;document.body.classList.toggle('sl-open',open||Stringline.open||Occupancy.open);
+    button.setAttribute('aria-pressed',String(open));button.setAttribute('aria-label',open?'Hide train stops':'Show train stops');
+    if(open)draw();else{$('#stopsSubPicker').open=false;tip.hidden=true}
+  }
+  // Stop events whose timing components do not add up are listed with the other data checks, by trip.
+  function listIssues(){
+    $('#checks').querySelector('.stops-check')?.remove();const events=data.invalidEvents||[];if(!events.length)return;
+    const symbols=[...new Set(events.map(r=>r.train.symbol))],li=el('li','warn stops-check'),more=el('details'),list=el('ul');
+    more.append(el('summary',null,events.length+(events.length===1?' stop event':' stop events')+' with incomplete timing'),list);
+    list.append(...symbols.map(s=>{const item=el('li');item.append(el('b',null,s));return item}));li.append(more);$('#checks').append(li);
+  }
+  function onModel(){
+    data=RTCStopData.build(model);zoom=2;listIssues();
+    const primary=RTCOccupancyData.defaultSubdivision(model);
+    subdivisions=[...new Set(data.groups.flatMap(g=>[...g.visits.map(v=>v.subdivision),...g.parts.map(p=>p.subdivision)]))];
+    if(primary&&!subdivisions.includes(primary))subdivisions.push(primary);subdivisions.sort((a,b)=>a.localeCompare(b));
+    let saved=null;try{const value=JSON.parse(localStorage.getItem('rtc-stops-subdivisions'));if(Array.isArray(value)&&value.every(s=>typeof s==='string'))saved=value}catch(_){}
+    const matching=saved?.filter(s=>subdivisions.includes(s));selectedSubs=new Set(saved&&(!saved.length||matching.length)?matching:(primary?[primary]:subdivisions.length?[subdivisions[0]]:[]));
+    updatePicker();button.disabled=!data.groups.length;button.title=data.groups.length?'Train stops':'No train runs';if(!data.groups.length)setOpen(false);
+    if(open){scroll.scrollLeft=0;scroll.scrollTop=0;draw()}
+  }
+
+  /* ---------- interaction ---------- */
+  button.addEventListener('click',()=>setOpen(!open));$('#stopsClose').addEventListener('click',()=>setOpen(false));
+  $('#stopsExpand').addEventListener('click',()=>{const expanded=pane.classList.toggle('sl-expanded'),b=$('#stopsExpand');b.setAttribute('aria-pressed',String(expanded));b.setAttribute('aria-label',expanded?'Restore train stops':'Expand train stops');b.title=expanded?'Restore size':'Expand';requestAnimationFrame(draw)});
+  $('#stopsSubAll').addEventListener('click',()=>{selectedSubs=new Set(subdivisions);applySubdivisions(true)});$('#stopsSubClear').addEventListener('click',()=>{selectedSubs.clear();applySubdivisions(true)});
+  document.addEventListener('pointerdown',e=>{const p=$('#stopsSubPicker');if(p.open&&!p.contains(e.target))p.open=false});
+  $('#stopsZoomIn').addEventListener('click',()=>zoomAt(available()/2,2));$('#stopsZoomOut').addEventListener('click',()=>zoomAt(available()/2,.5));
+  $('#stopsFit').addEventListener('click',()=>{zoom=1;scroll.scrollLeft=0;draw()});
+  // The wheel zooms time around the pointer; a sideways trackpad swipe scrolls time.
+  scroll.addEventListener('wheel',e=>{
+    e.preventDefault();const unit=e.deltaMode===1?16:e.deltaMode===2?scroll.clientWidth:1;
+    if(Math.abs(e.deltaX)>Math.abs(e.deltaY)){scroll.scrollLeft+=e.deltaX*unit;return}
+    const r=scroll.getBoundingClientRect();zoomAt(clamp(e.clientX-r.left-LEFT,0,available()),Math.exp(-clamp(e.deltaY*unit,-300,300)*.0025));
+  },{passive:false});
+  // Shared tooltip and hover: the trip, then where and how long it stood.
+  grid.addEventListener('pointerover',e=>{
+    const b=e.target.closest?.('.stops-bar');if(!b)return;const bar=bars[b.dataset.i];if(!bar)return;setHover(bar.train.symbol);
+    const s=bar.info,text=s?nodeName(s.event.id)+' · '+[s.dwellSeconds&&'dwell '+dur(s.dwellSeconds),s.seconds&&'delay '+dur(s.seconds)].filter(Boolean).join(', '):formatTime(bar.start)+' – '+clockParts(bar.end).hms;
+    tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=bar.train.symbol;tip.lastChild.textContent=text;
+    tip.hidden=false;const r=b.getBoundingClientRect();tip.style.left=Math.min(e.clientX,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(r.bottom+8)+'px';
+  });
+  grid.addEventListener('pointerout',e=>{if(e.target.closest?.('.stops-bar')&&!e.relatedTarget?.closest?.('.stops-bar')){tip.hidden=true;setHover(null)}});
+  // Clicking a bar selects the run and moves the replay to the clicked time, as in the stringline.
+  grid.addEventListener('click',e=>{const b=e.target.closest?.('.stops-bar');if(!b)return;const bar=bars[b.dataset.i];if(!bar)return;e.stopPropagation();const r=b.getBoundingClientRect(),f=r.width?clamp((e.clientX-r.left)/r.width,0,1):0;if(selected!==bar.train.symbol)select(bar.train.symbol);setTime(bar.start+(bar.end-bar.start)*f)});
+  let pan=null,suppressClick=false;
+  scroll.addEventListener('pointerdown',e=>{if(e.button!==0||!e.target.closest?.('.occ-track'))return;pan={id:e.pointerId,x:e.clientX,left:scroll.scrollLeft,moved:false}});
+  scroll.addEventListener('pointermove',e=>{if(!pan||e.pointerId!==pan.id)return;const dx=e.clientX-pan.x;if(!pan.moved&&Math.abs(dx)<4)return;if(!pan.moved){pan.moved=true;scroll.setPointerCapture(e.pointerId);scroll.classList.add('occ-dragging');tip.hidden=true}e.preventDefault();scroll.scrollLeft=pan.left-dx});
+  function endPan(e){if(!pan||e.pointerId!==pan.id)return;if(pan.moved){suppressClick=true;setTimeout(()=>{suppressClick=false},0);scroll.classList.remove('occ-dragging');if(scroll.hasPointerCapture(e.pointerId))scroll.releasePointerCapture(e.pointerId)}pan=null}
+  scroll.addEventListener('pointerup',endPan);scroll.addEventListener('pointercancel',endPan);scroll.addEventListener('click',e=>{if(suppressClick){e.preventDefault();e.stopPropagation();suppressClick=false}},true);
+  new ResizeObserver(()=>{if(open)schedule()}).observe(scroll);
+  return {onModel,sync,refresh:draw,close:()=>setOpen(false),get open(){return open}};
+})();

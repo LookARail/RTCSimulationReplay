@@ -40,7 +40,7 @@ const textScale=()=>clamp(1+.08*zs,1,1.5);
 const markerScale=()=>clamp(1+.14*zs,.9,1.9);
 /* Map area not covered by floating UI, in screen px. */
 function insets(){
-  const W=map.clientWidth,H=map.clientHeight,ins={left:32,top:32,right:W-$('.controls').getBoundingClientRect().left+16,bottom:32},p=$('#panel').getBoundingClientRect(),d=$('#dock'),sl=!$('#occupancy').hidden?$('#occupancy'):$('#stringline');
+  const W=map.clientWidth,H=map.clientHeight,ins={left:32,top:32,right:W-$('.controls').getBoundingClientRect().left+16,bottom:32},p=$('#panel').getBoundingClientRect(),d=$('#dock'),sl=!$('#stops').hidden?$('#stops'):!$('#occupancy').hidden?$('#occupancy'):$('#stringline');
   if(isNarrow())ins.top=p.bottom+16;else if(panelOpen&&model)ins.left=p.right+24;else ins.top=Math.max(ins.top,p.bottom+16);
   if(!d.hidden)ins.bottom=H-d.getBoundingClientRect().top+16;
   if(!$('#trainCard').hidden&&isNarrow())ins.bottom=H-$('#trainCard').getBoundingClientRect().top+16;
@@ -181,6 +181,7 @@ function render(){
   updateList(active);updateCard(sel,time);drawDensity(time);
   Stringline.sync(time);
   Occupancy.sync(time);
+  Stops.sync(time);
 }
 
 /* ---------- active train list (rows are reused so clicks and hover survive playback) ---------- */
@@ -257,11 +258,12 @@ function updateSlots(missing=false){
 }
 function addFiles(files){
   if(loading)return;
-  const parsed=files.map(f=>{const m=f.name.match(/^(.*)\.(NODE|LINK|HISTORY|ROUTE|LABEL)$/i);return m&&{file:f,base:m[1].toUpperCase(),ext:m[2].toUpperCase()}}).filter(Boolean);
+  const parsed=files.map(f=>{const m=f.name.match(/^(.*)\.(NODE|LINK|HISTORY|ROUTE|LABEL|TRAIN)$/i);return m&&{file:f,base:m[1].toUpperCase(),ext:m[2].toUpperCase()}}).filter(Boolean);
   const zips=files.filter(file=>/\.zip$/i.test(file.name));
   if(!parsed.length&&zips.length){if(zips.length!==1){setLoadStatus('Choose one ZIP file',false,true);return}void loadFiles(zips);return}
   if(!parsed.length){setLoadStatus('No .NODE, .LINK, .HISTORY or .ROUTE files found',false,true);updateSlots(true);return}
   if(parsed.length===1&&parsed[0].ext==='LABEL'&&model&&!pendingFiles.size){void addGraphicsFile(parsed[0]);return}
+  if(parsed.length===1&&parsed[0].ext==='TRAIN'&&model&&!pendingFiles.size){void addTrainFile(parsed[0]);return}
   for(const p of parsed){pending.set(p.ext,p.file);pendingFiles.set(p.file.name.toUpperCase(),p.file)}updateSlots();
   const missing=EXTS.filter(x=>!pending.has(x));
   if(!missing.length){const files=[...pendingFiles.values()];try{if(window.RTCModelLoader.findCandidates(files).length){void loadFiles(files);return}}catch(error){setLoadStatus(error.message,false,true);return}setLoadStatus('No matching model and run found in the selected files',false,true);return}
@@ -270,6 +272,10 @@ function addFiles(files){
 async function addGraphicsFile(item){
   const base=activeSeed?.replace(/-R\d+$/,'');if(item.base!==activeSeed&&item.base!==base){setLoadStatus('The LABEL file does not match this model',false,true);return}
   try{model.graphics=window.RTCModelLoader.parseLabelGraphics(await item.file.text());for(const candidate of activeCatalog.candidates)if(candidate.id===item.base||candidate.id.replace(/-R\d+$/,'')===item.base)candidate.files.set('LABEL',item.file);drawModelGraphics();setLoadStatus('',false);$('#empty').hidden=true}catch(error){setLoadStatus(error.message,false,true)}
+}
+async function addTrainFile(item){
+  const base=activeSeed?.replace(/-R\d+$/,'');if(item.base!==activeSeed&&item.base!==base){setLoadStatus('The TRAIN file does not match this model',false,true);return}
+  try{model.trainDefinitions=window.RTCModelLoader.parseTrainDefinitions(await item.file.text());for(const candidate of activeCatalog.candidates)if(candidate.id===item.base||candidate.id.replace(/-R\d+$/,'')===item.base)candidate.files.set('TRAIN',item.file);Stops.onModel();setLoadStatus('',false);$('#empty').hidden=true}catch(error){setLoadStatus(error.message,false,true)}
 }
 function setLoadStatus(msg,busy,err){
   const s=$('#loadStatus');s.textContent=msg;s.classList.toggle('busy',!!busy);s.classList.toggle('err',!!err);
@@ -296,7 +302,7 @@ async function loadFiles(files,seedId=null,switching=false){
     $('#empty').hidden=true;$('#dock').hidden=false;$('#modelInfo').hidden=false;$('#collapseBtn').hidden=false;
     $('#modelName').textContent=model.name;$('#modelName').title=model.name;
     activeCatalog=catalog;activeSeed=candidate.id;pending=new Map();pendingFiles=new Map();$('#seedControl').hidden=catalog.candidates.length<2;if(catalog.candidates.length>1)fillSeeds($('#seedSelect'),catalog,activeSeed);
-    setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();Occupancy.onModel();
+    setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();Occupancy.onModel();Stops.onModel();
   }catch(error){
     if(switching&&activeSeed)$('#seedSelect').value=activeSeed;
     setLoadStatus(error.message,false,true);
@@ -337,7 +343,7 @@ $('#emptyClose').addEventListener('click',()=>showOpen(false));
 $('#files').addEventListener('change',e=>{const files=[...e.target.files];e.target.value='';addFiles(files)});
 $('#collapseBtn').addEventListener('click',()=>setPanel(!panelOpen));
 
-$('#scope').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;scope=b.dataset.v;setPressed($('#scope'),scope);if(model){computeDensity();Stringline.refresh();Occupancy.refresh();render()}});
+$('#scope').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;scope=b.dataset.v;setPressed($('#scope'),scope);if(model){computeDensity();Stringline.refresh();Occupancy.refresh();Stops.refresh();render()}});
 $('#speed').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;speed=Number(b.dataset.v);setPressed($('#speed'),speed)});
 $('#search').addEventListener('input',()=>render());
 $('#trainList').addEventListener('click',e=>{const li=e.target.closest('li[data-train]');if(!li)return;if(isNarrow())setPanel(false);focusTrip(li.dataset.train)});

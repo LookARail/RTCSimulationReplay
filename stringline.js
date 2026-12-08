@@ -239,7 +239,8 @@ const Stringline=(()=>{
   }
   function setOpen(v){
     if(v&&typeof Occupancy!=='undefined'&&Occupancy.open)Occupancy.close();
-    open=!!v&&!!model&&!$('#stringlineBtn').disabled;pane.hidden=!open;document.body.classList.toggle('sl-open',open||(typeof Occupancy!=='undefined'&&Occupancy.open));
+    if(v&&typeof Stops!=='undefined'&&Stops.open)Stops.close();
+    open=!!v&&!!model&&!$('#stringlineBtn').disabled;pane.hidden=!open;document.body.classList.toggle('sl-open',open||(typeof Occupancy!=='undefined'&&Occupancy.open)||(typeof Stops!=='undefined'&&Stops.open));
     const b=$('#stringlineBtn');b.setAttribute('aria-pressed',String(open));b.setAttribute('aria-label',open?'Hide stringline':'Show stringline');
     if(!open){corridorLayer.replaceChildren();return}
     if(!vw)setEnds(pane.dataset.from,pane.dataset.to);else{frameCorridor();draw()}

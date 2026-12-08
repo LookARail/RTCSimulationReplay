@@ -11,7 +11,6 @@ const Occupancy=(()=>{
   const fmtMP=m=>String(Number(m.toFixed(2)));
   const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
   function scopeIntervals(section){return section.intervals.filter(item=>scope==='all'||(scope==='via')===item.via)}
-  function visible(){const total=span(),start=tMin+Math.max(0,scroll.scrollLeft)/plotWidth*total,end=tMin+Math.min(plotWidth,scroll.scrollLeft+available())/plotWidth*total;return [Math.max(tMin,start),Math.min(tMax,end)]}
 
   /* Row names read straight from the NODE file: the section's end-node names and field markers.
      Where a node has no name, its ID is used; nothing is looked up from other nodes. */
@@ -31,8 +30,8 @@ const Occupancy=(()=>{
   function updateStatistics(){
     if(!open)return;meta.textContent=sections.length+(sections.length===1?' siding':' sidings');
     if(!sections.length){summary.textContent='No sidings in the selected subdivisions';return}
-    const [start,end]=visible(),duration=end-start;let total=0;
-    for(const row of rows){const v=duration>0?RTCOccupancyData.occupied(scopeIntervals(row.section),start,end)/duration:0;row.value=v;row.util.textContent=(v*100).toFixed(1)+'%';total+=v}
+    const start=tMin,end=tMax,duration=end-start;let total=0;
+    for(const row of rows){const v=duration>0?RTCOccupancyData.occupied(scopeIntervals(row.section),start,end)/duration:0;row.value=v;row.util.textContent=(v*100).toFixed(1)+'%';row.util.title='Occupied time over the full simulation period';total+=v}
     sortRows();summary.textContent='Average '+(total/sections.length*100).toFixed(1)+'%';
   }
   function setSort(key){if(sortKey===key)sortDirection=-sortDirection;else{sortKey=key;sortDirection=key==='occupied'?-1:1}draw()}
@@ -116,7 +115,7 @@ const Occupancy=(()=>{
     if(selected!==lastSel||hovered!==lastHover){lastSel=selected;lastHover=hovered;paint()}
   }
   function setOpen(value){
-    if(value&&Stringline.open)Stringline.close();open=!!value&&!!model&&allSections.length>0;pane.hidden=!open;document.body.classList.toggle('sl-open',open||Stringline.open);
+    if(value&&Stringline.open)Stringline.close();if(value&&typeof Stops!=='undefined'&&Stops.open)Stops.close();open=!!value&&!!model&&allSections.length>0;pane.hidden=!open;document.body.classList.toggle('sl-open',open||Stringline.open||(typeof Stops!=='undefined'&&Stops.open));
     button.setAttribute('aria-pressed',String(open));button.setAttribute('aria-label',open?'Hide track occupancy':'Show track occupancy');drawHits();
     if(!open){selectedSection=null;$('#occSubPicker').open=false;tip.hidden=true;if(!Stringline.open)corridorLayer.replaceChildren();return}
     draw();
