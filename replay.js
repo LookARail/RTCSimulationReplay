@@ -117,11 +117,11 @@ function buildRoute(train){
   for(const e of train.events){const n=nodeOf(e.id);d+=(prev&&!e.breakBefore&&model.links.graph.get(prev)?.has(e.id)?'L':'M')+n.x+' '+n.y;prev=e.id}
   return d;
 }
-function select(symbol){
+function select(symbol,redraw=true){
   selected=symbol&&symbol!==selected?symbol:null;follow=false;syncFollow();
-  routePath=selected?buildRoute(model.trainBySymbol.get(selected)):'';render();
-  if(selected)rows.get(selected)?.scrollIntoView({block:'nearest'});
+  routePath=selected?buildRoute(model.trainBySymbol.get(selected)):'';if(redraw){render();scrollSelectedIntoView()}
 }
+function scrollSelectedIntoView(){if(selected)rows.get(selected)?.scrollIntoView({block:'nearest'})}
 /* Select a train and frame its whole trip. */
 function focusTrip(symbol){
   const train=model.trainBySymbol.get(symbol);if(!train)return;
@@ -352,7 +352,7 @@ $('#zoomIn').addEventListener('click',()=>zoomAt(map.clientWidth/2,map.clientHei
 $('#zoomOut').addEventListener('click',()=>zoomAt(map.clientWidth/2,map.clientHeight/2,1.6));
 $('#time').addEventListener('input',()=>{playbackTime=currentTime();render()});
 $('#play').addEventListener('click',togglePlay);
-$('#rewind').addEventListener('click',()=>{if(model){setTime(currentTime()-10);lastFrame=0}});
+$('#rewind').addEventListener('click',()=>{if(model){setTime(currentTime()-60);lastFrame=0}});
 $('#tcClose').addEventListener('click',()=>select(null));
 $('#tcFollow').addEventListener('click',()=>{follow=!follow;syncFollow();render()});
 

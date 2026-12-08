@@ -111,10 +111,15 @@ body.sl-open .info{right:calc(var(--sl-w) + 84px)}
 .has-sel .occ-bar{opacity:.5}
 .occ-bar.hover,.occ-bar:focus-visible{opacity:1;outline:2px solid var(--text);outline-offset:1px;z-index:2}
 .occ-bar.sel{opacity:1;background:var(--sel);z-index:3}
-.occ-now{position:absolute;left:var(--occ-now);top:0;bottom:0;width:1.5px;background:var(--text);opacity:.55;pointer-events:none}
+.occ-grid{position:relative}
+.occ-cursor{position:absolute;left:0;top:31px;bottom:0;width:1.5px;background:var(--text);opacity:.55;pointer-events:none;z-index:1;will-change:transform}
 .occ-summary{flex:none;padding:8px 2px 3px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 /* Train stops reuses the occupancy grid; the three right-hand columns are fixed. */
-.stops-grid .occ-row{grid-template-columns:150px var(--occ-width) 58px 56px 62px}
+.stops-grid{min-width:0;isolation:isolate}
+.stops-grid .occ-row{grid-template-columns:150px minmax(0,1fr) 58px 56px 62px}
+.stops-grid .occ-row:not(.occ-head){content-visibility:auto;contain-intrinsic-size:auto 34px}
+.stops-grid .occ-cursor{left:150px}
+.stops-lines{position:absolute;left:150px;top:31px;bottom:0;z-index:-1;pointer-events:none}
 .stops-grid .occ-util{padding:0 6px;white-space:nowrap}
 .stops-grid .stops-stop{right:118px}.stops-grid .stops-pct{right:62px}.stops-grid .stops-trip{right:0}
 .stops-grid .stops-pct,.stops-grid .stops-trip{border-left:0}

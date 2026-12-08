@@ -6,7 +6,7 @@ const Occupancy=(()=>{
   const LEFT=200,RIGHT=62,HEAD=31,ROW=34,MAX_ZOOM=512,finite=Number.isFinite;
   const STEPS=[60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,345600];
   let open=false,allSections=[],sections=[],subdivisions=[],selectedSubs=new Set(),zoom=2,selectedSection=null,rows=[],bars=[],plotWidth=1,sortKey='label',sortDirection=1;
-  let frame=0,pendingAnchor=null,lastSel,lastHover;
+  let frame=0,pendingAnchor=null,lastSel,lastHover,cursor=null;
   const span=()=>Math.max(1,tMax-tMin),available=()=>Math.max(100,scroll.clientWidth-LEFT-RIGHT);
   const fmtMP=m=>String(Number(m.toFixed(2)));
   const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
@@ -96,8 +96,10 @@ const Occupancy=(()=>{
         bar.style.height=h+'px';bar.style.top=(n===1?(ROW-h)/2:4+lanes[i]*(h+2))+'px';bar.setAttribute('aria-label',item.symbol+' '+formatTime(item.start)+' – '+formatTime(item.end));
         area.append(bar);bars.push({el:bar,item});
       });
-      area.append(el('i','occ-now'));row.append(label,area,util);grid.append(row);rows.push({section,label,util,element:row,value:0});
+      row.append(label,area,util);grid.append(row);rows.push({section,label,util,element:row,value:0});
     }
+    // one cursor over all rows: moving it each frame touches a single element
+    cursor=el('i','occ-cursor');cursor.style.left=LEFT+'px';grid.append(cursor);
     scroll.scrollLeft=oldLeft;scroll.scrollTop=oldTop;lastSel=lastHover=undefined;sync(currentTime());updateStatistics();
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();if(pendingAnchor){scroll.scrollLeft=pendingAnchor.t*plotWidth-pendingAnchor.x;pendingAnchor=null;updateStatistics()}})}
@@ -111,7 +113,7 @@ const Occupancy=(()=>{
     for(const b of bars){b.el.classList.toggle('sel',b.item.symbol===selected);b.el.classList.toggle('hover',b.item.symbol===hovered)}
   }
   function sync(time){
-    if(!open||!model)return;grid.style.setProperty('--occ-now',((time-tMin)/span()*100)+'%');
+    if(!open||!model)return;if(cursor)cursor.style.transform='translateX('+((time-tMin)/span()*plotWidth)+'px)';
     if(selected!==lastSel||hovered!==lastHover){lastSel=selected;lastHover=hovered;paint()}
   }
   function setOpen(value){
