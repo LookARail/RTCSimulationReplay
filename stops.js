@@ -15,9 +15,9 @@ const Stops=(()=>{
 
   /* ---------- statistics and sorting ---------- */
   function updateStatistics(){
-    if(!open)return;let total=0;
-    for(const row of rows){const v=RTCStopData.averageMetrics(row.view);row.values=v;row.stop.textContent=dur(v.stop);row.pct.textContent=v.ratio==null?'—':(v.ratio*100).toFixed(1)+'%';row.trip.textContent=dur(v.trip);total+=v.totalStop}
-    sortRows();summary.textContent=rows.length?'Total stop delay '+dur(total):'No trips in the selected subdivisions';
+    if(!open)return;let total=0,totalMax=0;
+    for(const row of rows){const v=RTCStopData.averageMetrics(row.view);row.values=v;row.stop.textContent=dur(v.stop)+(v.stopMax>v.stop?'–'+dur(v.stopMax):'');row.pct.textContent=v.ratio==null?'—':(v.ratio*100).toFixed(1)+(v.ratioMax>v.ratio?'–'+(v.ratioMax*100).toFixed(1):'')+'%';row.stop.title=row.pct.title=v.stopMax>v.stop?'Range: the period boundary cuts through a mixed delay and dwell interval.':'';row.trip.textContent=dur(v.trip);total+=v.totalStop;totalMax+=v.totalStopMax}
+    sortRows();summary.textContent=rows.length?'Total stop delay '+dur(total)+(totalMax>total?'–'+dur(totalMax):''):'No trips in the selected subdivisions';
   }
   function sortRows(){
     const sorted=rows.slice().sort((a,b)=>{const name=a.group.symbol.localeCompare(b.group.symbol,undefined,{numeric:true});if(sortKey==='name')return sortDir*name;const x=a.values[sortKey],y=b.values[sortKey];if(x==null||y==null)return x==null?(y==null?name:1):-1;return sortDir*(x-y)||name});
@@ -49,16 +49,16 @@ const Stops=(()=>{
     const cell=(cls,b)=>{const c=el('div','occ-util '+cls);if(b)c.append(b);return c};
     head.append(corner,timeline,cell('stops-stop',sortButton('stop','Stop')),cell('stops-pct',sortButton('ratio','Stop %')),cell('stops-trip',sortButton('trip','Trip')));fragment.append(head);
     for(const group of data.groups){
-      const view=RTCStopData.filtered(group,selectedSubs,inFilter),runs=view.runs;if(!runs.length)continue;
+      const view=RTCStopData.filtered(group,selectedSubs,inFilter,tMin,tMax),runs=view.runs;if(!runs.length)continue;
       const row=el('div','occ-row'),label=el('div','occ-label stops-name',group.symbol),area=el('div','occ-time occ-track');
       area.addEventListener('click',e=>{if(e.target.closest('.stops-bar'))return;const r=area.getBoundingClientRect();if(r.width)setTime(tMin+clamp((e.clientX-r.left)/r.width,0,1)*span())});
       // runs of one trip that overlap in time get their own lane
       const ends=[],lane=new Map();
       for(const train of runs.slice().sort((a,b)=>a.events[0].arrival-b.events[0].arrival)){const start=train.events[0].arrival;let i=ends.findIndex(end=>end<=start);if(i<0)i=ends.length;ends[i]=train.events[train.events.length-1].departure;lane.set(train,i)}
       const height=Math.max(ROW,ends.length*LANE+10),add=(start,end,train,cls,info)=>{
-        if(end<start)return;const b=el('button','stops-bar '+cls+' '+(train.via?'via':'frt'));b.type='button';b.dataset.i=bars.length;
+        start=Math.max(start,tMin,train.seed?.start??-Infinity);end=Math.min(end,tMax,train.seed?.end??Infinity);if(end<=start)return;const b=el('button','stops-bar '+cls+' '+(train.via?'via':'frt'));b.type='button';b.dataset.i=bars.length;
         b.style.left=((start-tMin)/span()*100)+'%';b.style.width=Math.max(.02,(end-start)/span()*100)+'%';
-        b.style.top=(ends.length===1?(height-12)/2:5+lane.get(train)*LANE)+'px';b.setAttribute('aria-label',train.symbol);
+        b.style.top=(ends.length===1?(height-12)/2:5+lane.get(train)*LANE)+'px';b.setAttribute('aria-label',displaySymbol(train));
         area.append(b);const item={el:b,train,start,end,info};bars.push(item);if(!barsByTrain.has(train.symbol))barsByTrain.set(train.symbol,[]);barsByTrain.get(train.symbol).push(item);
       };
       for(const a of view.active)add(a.start,a.end,a.train,'stops-active',null);
@@ -68,7 +68,7 @@ const Stops=(()=>{
       row.append(label,area,stop,pct,trip);fragment.append(row);rows.push({group,view,element:row,stop,pct,trip,values:{stop:0,trip:0,ratio:null}});
     }
     lines=el('div','stops-lines');cursor=el('i','occ-cursor');fragment.append(lines,cursor);grid.replaceChildren(fragment);dirty=false;layout();
-    meta.textContent=rows.length+(rows.length===1?' trip':' trips');
+    meta.textContent=rows.length+(rows.length===1?' trip':' trips');$('#stopsExport').disabled=!rows.length;
     scroll.scrollLeft=oldLeft;scroll.scrollTop=oldTop;lastSel=lastHover=undefined;sync(currentTime());updateStatistics();
   }
   /* Zoom and resize only change the plot width and the time grid: bars are placed in percentages,
@@ -99,7 +99,7 @@ const Stops=(()=>{
   // Stop events whose timing components do not add up are listed with the other data checks, by trip.
   function listIssues(){
     $('#checks').querySelector('.stops-check')?.remove();const events=data.invalidEvents||[];if(!events.length)return;
-    const symbols=[...new Set(events.map(r=>r.train.symbol))],li=el('li','warn stops-check'),more=el('details'),list=el('ul');
+    const symbols=[...new Set(events.map(r=>displaySymbol(r.train)))],li=el('li','warn stops-check'),more=el('details'),list=el('ul');
     more.append(el('summary',null,events.length+(events.length===1?' stop event':' stop events')+' with incomplete timing'),list);
     list.append(...symbols.map(s=>{const item=el('li');item.append(el('b',null,s));return item}));li.append(more);$('#checks').append(li);
   }
@@ -120,6 +120,7 @@ const Stops=(()=>{
   $('#stopsSubAll').addEventListener('click',()=>{selectedSubs=new Set(subdivisions);applySubdivisions(true)});$('#stopsSubClear').addEventListener('click',()=>{selectedSubs.clear();applySubdivisions(true)});
   document.addEventListener('pointerdown',e=>{const p=$('#stopsSubPicker');if(p.open&&!p.contains(e.target))p.open=false});
   $('#stopsZoomIn').addEventListener('click',()=>zoomAt(available()/2,2));$('#stopsZoomOut').addEventListener('click',()=>zoomAt(available()/2,.5));
+  $('#stopsExport').addEventListener('click',()=>{if(!rows.length)return;const csv=RTCStopExport.make(rows),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='train-stop-statistics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
   $('#stopsFit').addEventListener('click',()=>{zoom=1;pendingAnchor=null;layout();scroll.scrollLeft=0});
   // The wheel zooms time around the pointer; a sideways trackpad swipe scrolls time.
   scroll.addEventListener('wheel',e=>{
@@ -131,7 +132,7 @@ const Stops=(()=>{
   grid.addEventListener('pointerover',e=>{
     const b=e.target.closest?.('.stops-bar');if(!b)return;const bar=bars[b.dataset.i];if(!bar)return;setHover(bar.train.symbol);
     const s=bar.info,text=s?nodeName(s.event.id)+' · '+[s.dwellSeconds&&'dwell '+dur(s.dwellSeconds),s.seconds&&'delay '+dur(s.seconds)].filter(Boolean).join(', '):formatTime(bar.start)+' – '+clockParts(bar.end).hms;
-    tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=bar.train.symbol;tip.lastChild.textContent=text;
+    tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=displaySymbol(bar.train);tip.lastChild.textContent=text;
     tip.hidden=false;const r=b.getBoundingClientRect();tip.style.left=Math.min(e.clientX,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(r.bottom+8)+'px';
   });
   grid.addEventListener('pointerout',e=>{if(e.target.closest?.('.stops-bar')&&!e.relatedTarget?.closest?.('.stops-bar')){tip.hidden=true;setHover(null)}});

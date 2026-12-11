@@ -8,10 +8,13 @@
 <link rel="stylesheet" href="replay.css">
 <link rel="stylesheet" href="stringline.css">
 <script defer src="vendor/jszip.min.js"></script>
+<script defer src="period-window.js"></script>
 <script defer src="model-loader.js"></script>
 <script defer src="train-body.js"></script>
+<script defer src="multi-seed.js"></script>
 <script defer src="occupancy-data.js"></script>
 <script defer src="stop-data.js"></script>
+<script defer src="stop-export.js"></script>
 <script defer src="replay.js"></script>
 <script defer src="stringline-pdf.js"></script>
 <script defer src="stringline.js"></script>
@@ -40,7 +43,7 @@
     </button>
   </div>
   <div id="panelBody" class="panel-body" hidden>
-    <label id="seedControl" class="sl-select seed-select" hidden><span>Seed</span><select id="seedSelect" aria-label="Simulation seed"></select></label>
+    <div id="seedControl" class="seed-control" hidden><button id="seedSelect" class="btn" type="button">Choose seeds</button></div>
     <div id="scope" class="seg" role="group" aria-label="Trains">
       <button type="button" data-v="all" aria-pressed="true">All</button>
       <button type="button" data-v="via" aria-pressed="false"><i class="dot via"></i>VIA</button>
@@ -99,6 +102,9 @@
   <h2>Settings</h2>
   <div class="settings">
     <div class="setting-row"><span>Speed units</span><div id="speedUnit" class="seg" role="group" aria-label="Speed units"><button type="button" data-v="mph" aria-pressed="true">mph</button><button type="button" data-v="kph" aria-pressed="false">km/h</button></div></div>
+    <label class="setting-row"><span>Include warm-up</span><input id="includeWarmup" class="switch" type="checkbox" role="switch" disabled></label>
+    <label class="setting-row"><span>Include cool-down</span><input id="includeCooldown" class="switch" type="checkbox" role="switch" disabled></label>
+    <div id="periodStatus" class="setting-row">Simulation period unavailable</div>
     <label class="setting-row"><span>Model graphics</span><input id="showGraphics" class="switch" type="checkbox" role="switch" checked></label>
   </div>
   <h2>Keys</h2>
@@ -126,13 +132,13 @@
     <li data-ext="HISTORY"><i></i>.HISTORY</li>
     <li data-ext="ROUTE"><i></i>.ROUTE</li>
   </ul>
-  <label id="seedPrompt" class="sl-select seed-select seed-prompt" hidden><span>Seed</span><select id="seedChoice" aria-label="Simulation seed"></select></label>
+  <fieldset id="seedPrompt" class="seed-prompt" hidden><legend>Select seeds</legend><div class="seed-actions"><button id="seedAll" type="button">Select all</button><button id="seedNone" type="button">Clear</button></div><div id="seedChoice" class="seed-list"></div></fieldset>
   <div class="empty-actions">
     <button id="pickFiles" class="btn primary" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3"/></svg>
       Select files
     </button>
-    <button id="loadSeed" class="btn primary" type="button" hidden>Load seed</button>
+    <button id="loadSeed" class="btn primary" type="button" hidden>Load selected seeds</button>
   </div>
   <p id="loadStatus" class="load-status" role="status"></p>
 </section>
@@ -162,7 +168,7 @@
     <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
   </button>
   </div>
-  <div class="clock"><span id="clockDay">Day 0</span><strong id="clockTime">00:00:00</strong></div>
+  <div class="clock"><span id="clockDay">Day 0</span><strong id="clockTime">00:00:00</strong><span id="currentSeed" hidden></span></div>
   <div class="scrub">
     <canvas id="density" aria-hidden="true"></canvas>
     <input id="time" type="range" min="0" max="1" value="0" step="1" aria-label="Replay time">
@@ -221,6 +227,7 @@
   <header class="sl-head"><h2>Train stops</h2><span id="stopsMeta" class="sl-meta"></span>
     <button id="stopsZoomOut" class="icon-btn sm" type="button" title="Zoom out in time" aria-label="Zoom out in time"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
     <button id="stopsZoomIn" class="icon-btn sm" type="button" title="Zoom in on time" aria-label="Zoom in on time"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button id="stopsExport" class="icon-btn sm" type="button" title="Export train stop statistics to CSV" aria-label="Export train stop statistics to CSV"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 17v3h16v-3"/></svg></button>
     <button id="stopsFit" class="icon-btn sm" type="button" title="Fit simulation time" aria-label="Fit simulation time"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button id="stopsExpand" class="icon-btn sm" type="button" title="Expand" aria-label="Expand train stops" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></button>
     <button id="stopsClose" class="icon-btn sm" type="button" title="Close" aria-label="Close train stops"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -230,6 +237,6 @@
   <footer id="stopsSummary" class="occ-summary"></footer>
 </section>
 
-<input id="files" type="file" multiple accept=".node,.link,.history,.route,.label,.train,.zip" hidden>
+<input id="files" type="file" multiple accept=".node,.link,.history,.route,.label,.train,.summary,.option,.zip" hidden>
 </body>
 </html>

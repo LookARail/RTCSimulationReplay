@@ -21,6 +21,8 @@ const nodeOf=id=>model.nodes.byId.get(id);
 const nodeName=id=>{const n=nodeOf(id);return n&&n.name?n.name:id};
 const inScope=t=>scope==='all'||(scope==='via')===t.via;
 const currentTime=()=>Number($('#time').value);
+const displaySymbol=train=>train?.displaySymbol||train?.symbol||'';
+const displayId=id=>displaySymbol(model?.trainBySymbol.get(id))||id;
 const isNarrow=()=>innerWidth<=860;
 function readColors(){const cs=getComputedStyle(document.documentElement);for(const k of ['accent','density'])colors[k]=cs.getPropertyValue('--'+k).trim()}
 function setPressed(group,value){for(const b of group.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.v===String(value)))}
@@ -104,7 +106,7 @@ function cullLabels(){
 
 /* ---------- trains ---------- */
 function position(train,time){
-  const es=train.events,last=es[es.length-1],end=last.bodyValid?Math.max(last.departure,last.tailDeparture):last.departure;if(time<es[0].arrival||time>end)return null;
+  if(!train||train.seed&&(time<train.seed.start||time>=train.seed.end))return null;const es=train.events,last=es[es.length-1],end=last.bodyValid?Math.max(last.departure,last.tailDeparture):last.departure;if(time<es[0].arrival||time>end)return null;
   let low=0,high=es.length;while(low<high){const middle=(low+high)>>1;if(es[middle].arrival<=time)low=middle+1;else high=middle}
   const i=low-1,e=es[i];if(!e)return null;const n=nodeOf(e.id);
   if(time<=e.departure||i===es.length-1)return {x:n.x,y:n.y,event:e,index:i};
@@ -142,11 +144,11 @@ function trainSpeed(p,time){
 function render(){
   if(!model||!view)return;
   const time=currentTime(),u=upp(),c=clockParts(time),ms=markerScale(),ts=textScale();
-  $('#clockDay').textContent='Day '+c.day+' · ET';$('#clockTime').textContent=c.hms;
+  $('#clockDay').textContent='Day '+c.day+' · ET';$('#clockTime').textContent=c.hms;const seed=model.windows?.find(w=>time>=w.start&&time<w.end)||model.windows?.at(-1);$('#currentSeed').textContent=seed?.label||'';
   let missing=0,via=0,frt=0,sel=null;const drawn=[],active=[];
   for(const train of model.history.trains){
     const isSel=train.symbol===selected;if(!isSel&&!inScope(train))continue;
-    const p=position(train,time);if(isSel)sel={train,p};if(!p||!inScope(train))continue;
+    const p=position(train,time);if(isSel&&(!sel||p))sel={train,p};if(!p||!inScope(train))continue;
     active.push({train,p});
     if(p.missing){missing++;continue}
     train.via?via++:frt++;drawn.push({train,p,isSel});
@@ -170,7 +172,7 @@ function render(){
     if(isSel)g.append(svg('circle',{r:13*ms*u,class:'halo'}));
     g.append(svg('circle',{r:(isSel?7:5.5)*ms*u,class:'dot'}));
     // labels sit below-right of the head so they don't cover the train body or the track
-    if(label){const t=svg('text',{x:(isSel?9:7)*ms*u,y:((isSel?11:8)*ms+10*ts)*u,'font-size':(isSel?12:10.5)*ts*u,'stroke-width':3*u});t.textContent=train.symbol;if(speed){const s=svg('tspan',{class:'spd',dx:4*ts*u});s.textContent=speed;t.append(s)}g.append(t)}
+    if(label){const t=svg('text',{x:(isSel?9:7)*ms*u,y:((isSel?11:8)*ms+10*ts)*u,'font-size':(isSel?12:10.5)*ts*u,'stroke-width':3*u});t.textContent=displaySymbol(train);if(speed){const s=svg('tspan',{class:'spd',dx:4*ts*u});s.textContent=speed;t.append(s)}g.append(t)}
     frag.append(g);
   }
   bodyLayer.replaceChildren(bodies);trainLayer.replaceChildren(frag);
@@ -187,13 +189,13 @@ function render(){
 /* ---------- active train list (rows are reused so clicks and hover survive playback) ---------- */
 function updateList(active){
   if(!panelOpen)return;
-  const q=$('#search').value.trim().toUpperCase(),shown=(q?active.filter(a=>a.train.symbol.includes(q)):active).sort((a,b)=>a.train.symbol.localeCompare(b.train.symbol));
+  const q=$('#search').value.trim().toUpperCase(),shown=(q?active.filter(a=>displaySymbol(a.train).includes(q)):active).sort((a,b)=>displaySymbol(a.train).localeCompare(displaySymbol(b.train)));
   $('#activeCount').textContent=q?shown.length+' / '+active.length:active.length;
   $('#listEmpty').hidden=shown.length>0;$('#listEmpty').textContent=q?'No running trains match':'No trains running at this time';
   const key=shown.map(a=>a.train.symbol).join('|'),list=$('#trainList');
   if(key!==listKey){
     listKey=key;const keep=new Set();
-    const els=shown.map(({train})=>{keep.add(train.symbol);let li=rows.get(train.symbol);if(!li){li=document.createElement('li');li.dataset.train=train.symbol;li.innerHTML='<i class="dot"></i><div class="t-text"><b></b><span></span></div>';li.firstChild.className='dot '+(train.via?'via':'frt');li.querySelector('b').textContent=train.symbol;rows.set(train.symbol,li)}return li});
+    const els=shown.map(({train})=>{keep.add(train.symbol);let li=rows.get(train.symbol);if(!li){li=document.createElement('li');li.dataset.train=train.symbol;li.innerHTML='<i class="dot"></i><div class="t-text"><b></b><span></span></div>';li.firstChild.className='dot '+(train.via?'via':'frt');li.querySelector('b').textContent=displaySymbol(train);rows.set(train.symbol,li)}return li});
     for(const k of rows.keys())if(!keep.has(k))rows.delete(k);
     list.replaceChildren(...els);
   }
@@ -208,7 +210,7 @@ function setPanel(open){
 function updateCard(sel,time){
   const card=$('#trainCard');if(!selected||!sel){card.hidden=true;return}card.hidden=false;
   const {train,p}=sel,es=train.events,first=es[0].arrival,lastEvent=es[es.length-1],last=lastEvent.bodyValid?Math.max(lastEvent.departure,lastEvent.tailDeparture):lastEvent.departure;
-  $('#tcSymbol').textContent=train.symbol;const kind=$('#tcKind');kind.textContent=train.via?'VIA':'Freight';kind.className='pill '+(train.via?'via':'frt');
+  $('#tcSymbol').textContent=displaySymbol(train);const kind=$('#tcKind');kind.textContent=train.via?'VIA':'Freight';kind.className='pill '+(train.via?'via':'frt');
   let status,sub;
   if(!p){status=time<first?'Not yet running':time>last?'Run complete':'Timing gap';sub=time<first?'Starts '+formatTime(first):time>last?'Ended '+formatTime(last):'Conflicting events skipped'}
   else if(p.missing){status=statusText(p);sub='No direct link — not drawn'}
@@ -222,7 +224,7 @@ function updateCard(sel,time){
 /* ---------- timeline density ---------- */
 function computeDensity(){
   const B=400,diff=new Float64Array(B+1),span=(tMax-tMin)||1;
-  for(const t of model.history.trains){if(!inScope(t))continue;for(const interval of t.intervals){const a=Math.floor((interval.start-tMin)/span*(B-1)),b=Math.floor((interval.end-tMin)/span*(B-1));diff[Math.max(0,a)]++;diff[Math.min(B,b+1)]--}}
+  for(const t of model.history.trains){if(!inScope(t))continue;for(const interval of t.intervals){const start=Math.max(interval.start,t.seed?.start??tMin,tMin),end=Math.min(interval.end,t.seed?.end??tMax,tMax);if(end<=start)continue;const a=Math.floor((start-tMin)/span*(B-1)),b=Math.floor((end-tMin)/span*(B-1));diff[Math.max(0,a)]++;diff[Math.min(B,b+1)]--}}
   const bins=new Float64Array(B);let s=0,max=1;for(let i=0;i<B;i++){s+=diff[i];bins[i]=s;max=Math.max(max,s)}density={bins,max};
 }
 function resizeDensity(){const cv=$('#density');cv.width=0;drawDensity(currentTime())}
@@ -245,74 +247,88 @@ async function filesFromDrop(dt){
   for(const e of entries)await walk(e);return out;
 }
 /* File slots: files can arrive in one go (drop folder / select all) or a few at a time. */
-const EXTS=['NODE','LINK','HISTORY','ROUTE'];let pending=new Map(),pendingFiles=new Map(),pendingCatalog=null,activeCatalog=null,activeSeed=null;
+const EXTS=['NODE','LINK','HISTORY','ROUTE'];let pending=new Map(),pendingFiles=new Map(),pendingCatalog=null,activeCatalog=null,activeSeed=null,activeSources=[];
 function showOpen(open){
   $('#empty').hidden=!open;$('#emptyClose').hidden=!model;
   if(open){pending=new Map();pendingFiles=new Map();pendingCatalog=null;showSeedPrompt(false);updateSlots();setLoadStatus('',false)}
 }
 /* Once several runs are found, "Load seed" becomes the main action and "Select files" steps back. */
 function showSeedPrompt(show){$('#seedPrompt').hidden=!show;$('#loadSeed').hidden=!show;$('#pickFiles').classList.toggle('primary',!show)}
-function fillSeeds(select,catalog,selected){select.replaceChildren(...catalog.candidates.map(candidate=>{const option=document.createElement('option');option.value=candidate.id;option.textContent=candidate.label;option.selected=candidate.id===selected;return option}))}
+function fillSeeds(container,catalog,selected){container.replaceChildren(...catalog.candidates.map(candidate=>{const label=document.createElement('label'),input=document.createElement('input'),name=document.createElement('span');input.type='checkbox';input.value=candidate.id;input.checked=selected.includes(candidate.id);name.textContent=candidate.label;label.append(input,name);return label}))}
+function chosenSeeds(){return [...$('#seedChoice').querySelectorAll('input:checked')].map(input=>input.value)}
+
 function updateSlots(missing=false){
   for(const li of $$('#slots li')){const ok=pending.has(li.dataset.ext);li.classList.toggle('ok',ok);li.classList.toggle('miss',missing&&!ok);li.title=ok?pending.get(li.dataset.ext).name:''}
 }
 function addFiles(files){
   if(loading)return;
-  const parsed=files.map(f=>{const m=f.name.match(/^(.*)\.(NODE|LINK|HISTORY|ROUTE|LABEL|TRAIN)$/i);return m&&{file:f,base:m[1].toUpperCase(),ext:m[2].toUpperCase()}}).filter(Boolean);
+  const parsed=files.map(f=>{const m=f.name.match(/^(.*)\.(NODE|LINK|HISTORY|ROUTE|LABEL|TRAIN|SUMMARY|OPTION)$/i);return m&&{file:f,base:m[1].toUpperCase(),ext:m[2].toUpperCase()}}).filter(Boolean);
   const zips=files.filter(file=>/\.zip$/i.test(file.name));
   if(!parsed.length&&zips.length){if(zips.length!==1){setLoadStatus('Choose one ZIP file',false,true);return}void loadFiles(zips);return}
   if(!parsed.length){setLoadStatus('No .NODE, .LINK, .HISTORY or .ROUTE files found',false,true);updateSlots(true);return}
   if(parsed.length===1&&parsed[0].ext==='LABEL'&&model&&!pendingFiles.size){void addGraphicsFile(parsed[0]);return}
   if(parsed.length===1&&parsed[0].ext==='TRAIN'&&model&&!pendingFiles.size){void addTrainFile(parsed[0]);return}
+  if(parsed.length===1&&['SUMMARY','OPTION'].includes(parsed[0].ext)&&model&&!pendingFiles.size){void addPeriodFile(parsed[0]);return}
   for(const p of parsed){pending.set(p.ext,p.file);pendingFiles.set(p.file.name.toUpperCase(),p.file)}updateSlots();
   const missing=EXTS.filter(x=>!pending.has(x));
   if(!missing.length){const files=[...pendingFiles.values()];try{if(window.RTCModelLoader.findCandidates(files).length){void loadFiles(files);return}}catch(error){setLoadStatus(error.message,false,true);return}setLoadStatus('No matching model and run found in the selected files',false,true);return}
   setLoadStatus('Still need '+missing.map(x=>'.'+x).join(', '),false);updateSlots(true);
 }
 async function addGraphicsFile(item){
-  const base=activeSeed?.replace(/-R\d+$/,'');if(item.base!==activeSeed&&item.base!==base){setLoadStatus('The LABEL file does not match this model',false,true);return}
-  try{model.graphics=window.RTCModelLoader.parseLabelGraphics(await item.file.text());for(const candidate of activeCatalog.candidates)if(candidate.id===item.base||candidate.id.replace(/-R\d+$/,'')===item.base)candidate.files.set('LABEL',item.file);drawModelGraphics();setLoadStatus('',false);$('#empty').hidden=true}catch(error){setLoadStatus(error.message,false,true)}
+  const matched=activeSources.filter(s=>item.base===s.id||item.base===s.id.replace(/-R\d+$/,''));if(!matched.length){setLoadStatus('The LABEL file does not match this model',false,true);return}
+  try{const graphics=RTCModelLoader.parseLabelGraphics(await item.file.text());for(const source of matched)source.model.graphics=graphics;if(matched.includes(activeSources[0])){model.graphics=graphics;drawModelGraphics()}for(const candidate of activeCatalog.candidates)if(candidate.id===item.base||candidate.id.replace(/-R\d+$/,'')===item.base)candidate.files.set('LABEL',item.file);setLoadStatus('',false);$('#empty').hidden=true}catch(error){setLoadStatus(error.message,false,true)}
 }
 async function addTrainFile(item){
-  const base=activeSeed?.replace(/-R\d+$/,'');if(item.base!==activeSeed&&item.base!==base){setLoadStatus('The TRAIN file does not match this model',false,true);return}
-  try{model.trainDefinitions=window.RTCModelLoader.parseTrainDefinitions(await item.file.text());for(const candidate of activeCatalog.candidates)if(candidate.id===item.base||candidate.id.replace(/-R\d+$/,'')===item.base)candidate.files.set('TRAIN',item.file);Stops.onModel();setLoadStatus('',false);$('#empty').hidden=true}catch(error){setLoadStatus(error.message,false,true)}
+  const matched=activeSources.filter(s=>item.base===s.id||item.base===s.id.replace(/-R\d+$/,''));if(!matched.length){setLoadStatus('The TRAIN file does not match this model',false,true);return}
+  try{const definitions=RTCModelLoader.parseTrainDefinitions(await item.file.text());for(const source of matched)source.model.trainDefinitions=definitions;for(const candidate of activeCatalog.candidates)if(candidate.id===item.base||candidate.id.replace(/-R\d+$/,'')===item.base)candidate.files.set('TRAIN',item.file);rebuildPeriods();setLoadStatus('',false);$('#empty').hidden=true}catch(error){setLoadStatus(error.message,false,true)}
+}
+async function addPeriodFile(item){
+  const matched=activeSources.filter(s=>item.base===s.id||item.base===s.id.replace(/-R\d+$/,''));if(!matched.length){setLoadStatus('The period file does not match this model',false,true);return}
+  try{const text=await item.file.text();for(const source of matched)source.model.periodSources[item.ext.toLowerCase()]=text;for(const candidate of activeCatalog.candidates)if(candidate.id===item.base||candidate.id.replace(/-R\d+$/,'')===item.base)candidate.files.set(item.ext,item.file);rebuildPeriods();setLoadStatus('',false);$('#empty').hidden=true}catch(error){setLoadStatus(error.message,false,true)}
+}
+function configurePeriod(){
+  const count=model.windows.filter(w=>w.period).length;for(const id of ['includeWarmup','includeCooldown'])$('#'+id).disabled=!count;
+  $('#periodStatus').textContent=count===model.windows.length?'Simulation period available':count?count+' of '+model.windows.length+' periods available · other seeds show recorded range':'Simulation period unavailable · showing recorded range';
+}
+function setPeriodSlider(startAt){
+  tMin=model.windows[0].start;tMax=model.windows.at(-1).end;const slider=$('#time');slider.min=tMin;slider.max=tMax;slider.value=clamp(startAt??tMin,tMin,tMax);playbackTime=Number(slider.value);lastFrame=0;
+  $('#start').textContent=formatTime(tMin);$('#end').textContent=formatTime(tMax);configurePeriod();
+}
+function rebuildPeriods(){
+  if(!activeSources.length)return;const oldTime=currentTime(),oldWindow=model.windows.find(w=>oldTime>=w.start&&oldTime<w.end)||model.windows.at(-1),oldOriginal=oldTime-oldWindow.shift,oldId=oldWindow.id;
+  if(playing)togglePlay();model=RTCMultiSeed.combine(activeSources,$('#includeWarmup').checked,$('#includeCooldown').checked);const next=model.windows.find(w=>w.id===oldId)||model.windows[0];selected=null;hovered=null;routePath='';rows=new Map();listKey='';setPeriodSlider(clamp(oldOriginal+next.shift,next.start,next.end));
+  fillInfo();computeDensity();Stringline.onModel();Occupancy.onModel();Stops.onModel();render();
 }
 function setLoadStatus(msg,busy,err){
   const s=$('#loadStatus');s.textContent=msg;s.classList.toggle('busy',!!busy);s.classList.toggle('err',!!err);
   if(msg&&!busy&&$('#empty').hidden){$('#empty').hidden=false;$('#emptyClose').hidden=!model}
   if(model)$('#modelName').textContent=busy?msg:model.name;
 }
-async function loadFiles(files,seedId=null,switching=false){
-  if(loading||(!files&&!seedId))return;loading=true;$('#seedSelect').disabled=true;setLoadStatus('Reading model…',true);
+async function loadFiles(files,seedIds=null,switching=false){
+  if(loading||(!files&&!seedIds))return;loading=true;$('#seedSelect').disabled=true;setLoadStatus('Reading model…',true);
   try{
-    await new Promise(r=>setTimeout(r,20));
-    const progress=msg=>setLoadStatus(msg.replace(/…$/,'')+'…',true);
-    const catalog=files?await window.RTCModelLoader.discover(files,progress):(switching?activeCatalog:pendingCatalog);
-    if(!catalog)throw Error('Select the model files again.');
-    if(!seedId&&catalog.candidates.length>1){pendingCatalog=catalog;fillSeeds($('#seedChoice'),catalog,catalog.candidates[0].id);showSeedPrompt(true);setLoadStatus('',false);return}
-    const candidate=seedId?catalog.candidates.find(c=>c.id===seedId):catalog.candidates[0];if(!candidate)throw Error('The selected seed is no longer available.');
-    const loaded=await window.RTCModelLoader.loadCandidate(candidate,progress);
-    if(playing)togglePlay();model=loaded;selected=null;hovered=null;follow=false;routePath='';listKey='';rows=new Map();
-    for(const train of model.history.trains)window.RTCTrainBody.prepare(train);
-    model.trainBySymbol=new Map(model.history.trains.map(t=>[t.symbol,t]));
-    tMin=Infinity;tMax=-Infinity;for(const t of model.history.trains)for(const e of t.events){tMin=Math.min(tMin,e.arrival);tMax=Math.max(tMax,e.departure,e.bodyValid?e.tailDeparture:e.departure)}
-    tMin=Math.floor(tMin);tMax=Math.ceil(tMax);
-    const slider=$('#time');slider.min=tMin;slider.max=tMax;slider.value=tMin;playbackTime=tMin;
-    $('#start').textContent=formatTime(tMin);$('#end').textContent=formatTime(tMax);
-    $('#empty').hidden=true;$('#dock').hidden=false;$('#modelInfo').hidden=false;$('#collapseBtn').hidden=false;
-    $('#modelName').textContent=model.name;$('#modelName').title=model.name;
-    activeCatalog=catalog;activeSeed=candidate.id;pending=new Map();pendingFiles=new Map();$('#seedControl').hidden=catalog.candidates.length<2;if(catalog.candidates.length>1)fillSeeds($('#seedSelect'),catalog,activeSeed);
+    await new Promise(r=>setTimeout(r,20));const progress=msg=>setLoadStatus(msg.replace(/…$/,'')+'…',true);
+    const catalog=files?await window.RTCModelLoader.discover(files,progress):(switching?activeCatalog:pendingCatalog);if(!catalog)throw Error('Select the model files again.');
+    if(!seedIds&&catalog.candidates.length>1){pendingCatalog=catalog;fillSeeds($('#seedChoice'),catalog,[]);showSeedPrompt(true);setLoadStatus('',false);return}
+    const ids=seedIds||[catalog.candidates[0].id];if(!ids.length)throw Error('Select at least one seed.');const candidates=ids.map(id=>catalog.candidates.find(c=>c.id===id));if(candidates.some(c=>!c))throw Error('A selected seed is no longer available.');
+    const sources=[];for(const candidate of candidates){progress('Reading '+candidate.label);try{sources.push({id:candidate.id,label:candidate.label,model:await RTCModelLoader.loadCandidate(candidate,progress)})}catch(error){throw Error(candidate.label+': '+error.message)}}
+    const combined=RTCMultiSeed.combine(sources,$('#includeWarmup').checked,$('#includeCooldown').checked);
+    if(playing)togglePlay();model=combined;activeSources=sources;selected=null;hovered=null;follow=false;routePath='';listKey='';rows=new Map();setPeriodSlider();
+    $('#empty').hidden=true;$('#dock').hidden=false;$('#modelInfo').hidden=false;$('#collapseBtn').hidden=false;$('#modelName').textContent=model.name;$('#modelName').title=model.name;
+    activeCatalog=catalog;activeSeed=candidates[0].id;pendingCatalog=null;pending=new Map();pendingFiles=new Map();$('#seedControl').hidden=catalog.candidates.length<2;$('#currentSeed').hidden=sources.length<2;
     setPanel(!isNarrow());fillInfo();setLoadStatus('',false);computeDensity();drawNetwork();Stringline.onModel();Occupancy.onModel();Stops.onModel();
-  }catch(error){
-    if(switching&&activeSeed)$('#seedSelect').value=activeSeed;
-    setLoadStatus(error.message,false,true);
-  }finally{loading=false;$('#seedSelect').disabled=false}
+  }catch(error){setLoadStatus(error.message,false,true)}finally{loading=false;$('#seedSelect').disabled=false}
 }
-$('#loadSeed').addEventListener('click',()=>void loadFiles(null,$('#seedChoice').value));
-$('#seedSelect').addEventListener('change',()=>void loadFiles(null,$('#seedSelect').value,true));
+for(const [id,checked] of [['seedAll',true],['seedNone',false]])$('#'+id).addEventListener('click',()=>{for(const input of $('#seedChoice').querySelectorAll('input'))input.checked=checked});
+$('#loadSeed').addEventListener('click',()=>void loadFiles(null,chosenSeeds()));
+$('#seedSelect').addEventListener('click',()=>{if(!activeCatalog)return;pendingCatalog=activeCatalog;fillSeeds($('#seedChoice'),activeCatalog,activeSources.map(s=>s.id));showSeedPrompt(true);$('#empty').hidden=false;$('#emptyClose').hidden=false;setLoadStatus('',false)});
+
+function updatePeriodStats(){
+  let trains=0,events=0;for(const train of model.history.trains){let seen=false;for(const e of train.events)if(e.departure>=Math.max(tMin,train.seed?.start??tMin)&&e.arrival<Math.min(tMax,train.seed?.end??tMax)){events++;seen=true}if(seen||train.intervals.some(i=>i.end>Math.max(tMin,train.seed?.start??tMin)&&i.start<Math.min(tMax,train.seed?.end??tMax)))trains++}
+  const stats=[['Nodes',model.nodes.list.length],['Links',model.links.links.length],['Trains',trains],['Events',events]];$('#stats').replaceChildren(...stats.map(([k,v])=>{const d=document.createElement('div');d.innerHTML='<dt></dt><dd></dd>';d.firstChild.textContent=k;d.lastChild.textContent=fmtN(v);return d}));
+}
 function fillInfo(){
-  const h=model.history,stats=[['Nodes',model.nodes.list.length],['Links',model.links.links.length],['Trains',h.trains.length],['Events',h.rows]];
-  $('#stats').replaceChildren(...stats.map(([k,v])=>{const d=document.createElement('div');d.innerHTML='<dt></dt><dd></dd>';d.firstChild.textContent=k;d.lastChild.textContent=fmtN(v);return d}));
+  const h=model.history;updatePeriodStats();
   const checks=[[fmtN(h.checked)+' events match ROUTE',false],[h.missingLinks?fmtN(h.missingLinks)+' node pairs lack a direct link':'All consecutive nodes linked',!!h.missingLinks]];
   $('#checks').replaceChildren(...checks.map(([t,w])=>{const li=document.createElement('li');li.textContent=t;if(w)li.className='warn';return li}));
   if(h.warnings.length){
@@ -372,7 +388,7 @@ function setHover(symbol){if(hovered===symbol)return;hovered=symbol;if(model&&vi
 function showTip(e){
   const g=e.target.closest&&e.target.closest('[data-train]');if(!g||!model){tip.hidden=true;setHover(null);return}
   const train=model.trainBySymbol.get(g.dataset.train);setHover(train.symbol);
-  tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=train.symbol;tip.lastChild.textContent=statusText(position(train,currentTime()))+(train.timeWarning?' · Timing warning':'');
+  tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=displaySymbol(train);tip.lastChild.textContent=statusText(position(train,currentTime()))+(train.timeWarning?' · Timing warning':'');
   tip.hidden=false;tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px';
 }
 map.addEventListener('wheel',e=>{if(!view)return;e.preventDefault();const r=map.getBoundingClientRect(),dy=e.deltaMode===1?e.deltaY*16:e.deltaY;zoomAt(e.clientX-r.left,e.clientY-r.top,Math.exp(clamp(dy,-300,300)*.0025))},{passive:false});
@@ -420,3 +436,5 @@ function updateTheme(theme){document.documentElement.dataset.theme=theme;const b
 $('#themeBtn').addEventListener('click',()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';try{localStorage.setItem('rtc-theme',theme)}catch(_){}updateTheme(theme)});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',e=>{let saved;try{saved=localStorage.getItem('rtc-theme')}catch(_){}if(!saved)updateTheme(e.matches?'dark':'light')});
 updateTheme(document.documentElement.dataset.theme);
+
+for(const id of ['includeWarmup','includeCooldown'])$('#'+id).addEventListener('change',()=>{if(model)rebuildPeriods()});

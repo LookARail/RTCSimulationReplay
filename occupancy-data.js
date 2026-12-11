@@ -12,7 +12,7 @@
     for(const train of model.history.trains){let active=null;const flush=()=>{if(active){result[active.index].intervals.push(active);active=null}};const events=train.events;
       for(let i=0;i+1<events.length;i++){const a=events[i],b=events[i+1],index=!b.breakBefore?byEdge.get(edgeKey(a.id,b.id)):undefined;
         if(index===undefined||!model.links.graph.get(a.id)?.has(b.id)||!Number.isFinite(a.departure)||!Number.isFinite(b.arrival)||!Number.isFinite(b.tailDeparture)||b.arrival<a.departure||b.tailDeparture<b.departure){if(index!==undefined)result[index].incomplete++;flush();continue}
-        const start=a.departure,end=b.tailDeparture;if(end<start){flush();continue}if(active&&active.index===index&&start<=active.end){active.end=Math.max(active.end,end)}else{flush();active={index,start,end,symbol:train.symbol,via:train.via}};
+        const start=Math.max(a.departure,train.seed?.start??-Infinity),end=Math.min(b.tailDeparture,train.seed?.end??Infinity);if(end<=start){flush();continue}if(active&&active.index===index&&start<=active.end){active.end=Math.max(active.end,end)}else{flush();active={index,start,end,symbol:train.symbol,displaySymbol:train.displaySymbol||train.symbol,via:train.via}};
       }flush();
     }
     return result.sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true}));

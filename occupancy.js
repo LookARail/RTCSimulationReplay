@@ -93,7 +93,7 @@ const Occupancy=(()=>{
       items.forEach((item,i)=>{
         const bar=el('button','occ-bar '+(item.via?'via':'frt'));bar.type='button';bar.dataset.train=item.symbol;bar.dataset.i=bars.length;
         bar.style.left=((item.start-tMin)/span()*100)+'%';bar.style.width=Math.max(.02,(item.end-item.start)/span()*100)+'%';
-        bar.style.height=h+'px';bar.style.top=(n===1?(ROW-h)/2:4+lanes[i]*(h+2))+'px';bar.setAttribute('aria-label',item.symbol+' '+formatTime(item.start)+' – '+formatTime(item.end));
+        bar.style.height=h+'px';bar.style.top=(n===1?(ROW-h)/2:4+lanes[i]*(h+2))+'px';bar.setAttribute('aria-label',item.displaySymbol+' '+formatTime(item.start)+' – '+formatTime(item.end));
         area.append(bar);bars.push({el:bar,item});
       });
       row.append(label,area,util);grid.append(row);rows.push({section,label,util,element:row,value:0});
@@ -151,7 +151,7 @@ const Occupancy=(()=>{
   // Bars share the app's tooltip and hover state, so the map and stringline highlight the same train.
   grid.addEventListener('pointerover',e=>{
     const b=e.target.closest?.('.occ-bar');if(!b)return;const item=bars[b.dataset.i]?.item;if(!item)return;setHover(item.symbol);
-    tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=item.symbol;tip.lastChild.textContent=formatTime(item.start)+' – '+clockParts(item.end).hms;
+    tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=item.displaySymbol;tip.lastChild.textContent=formatTime(item.start)+' – '+clockParts(item.end).hms;
     tip.hidden=false;const r=b.getBoundingClientRect();tip.style.left=Math.min(r.left,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(r.bottom+8)+'px';
   });
   grid.addEventListener('pointerout',e=>{if(e.target.closest?.('.occ-bar')&&!e.relatedTarget?.closest?.('.occ-bar')){tip.hidden=true;setHover(null)}});

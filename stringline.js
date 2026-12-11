@@ -91,7 +91,7 @@ const Stringline=(()=>{
         const nx=es[i+1];if(!nx)continue;const b=dOf(nx.id);
         if(b!==null&&!nx.breakBefore&&graph.get(e.id)?.has(nx.id))parts.push([e.departure,a,nx.arrival,b]);
       }
-      if(parts.length)series.push({train,parts,t0:parts[0][0],t1:parts[parts.length-1][2]});
+      const clipped=[];for(const [t0,d0,t1,d1] of parts){const a=Math.max(t0,train.seed?.start??-Infinity),b=Math.min(t1,train.seed?.end??Infinity);if(b<=a)continue;const interp=t=>d0+(d1-d0)*(t-t0)/(t1-t0);clipped.push([a,interp(a),b,interp(b)])}if(clipped.length)series.push({train,parts:clipped,t0:clipped[0][0],t1:clipped[clipped.length-1][2]});
     }
     const subs=segs.length;
     $('#slMeta').textContent=!subs?'':series.length+' train'+(series.length===1?'':'s')+' · '+(subs>1?subs+' subdivisions':segs[0].sub);
@@ -167,7 +167,7 @@ const Stringline=(()=>{
       }
       if(!d)continue;const sym=s.train.symbol;
       const line=el('path',{d,class:s.train.via?'via':'frt'});gLines.append(line);gHit.append(el('path',{d,'data-train':sym}));lines.set(sym,line);
-      const need=sym.length*5.9+16;
+      const need=displaySymbol(s.train).length*5.9+16;
       if(best&&best.len>need){const h=best.len/2,[x,y]=pointAt(best,h),p0=pointAt(best,h-need/2),p1=pointAt(best,h+need/2);
         cands.push({x,y,ang:Math.atan2(p1[1]-p0[1],p1[0]-p0[0]),len:best.len,sym,via:s.train.via,rank:sym===selected?2:sym===hovered?1:0})}
     }
@@ -183,11 +183,11 @@ const Stringline=(()=>{
     cands.sort((a,b)=>b.rank-a.rank||b.len-a.len);const boxes=[];
     for(const c of cands){
       let ang=c.ang;if(ang>Math.PI/2)ang-=Math.PI;if(ang<-Math.PI/2)ang+=Math.PI;
-      const w=c.sym.length*5.9+8,h=13,cs=Math.abs(Math.cos(ang)),sn=Math.abs(Math.sin(ang)),hw=(w*cs+h*sn)/2,hh=(w*sn+h*cs)/2;
+      const w=displayId(c.sym).length*5.9+8,h=13,cs=Math.abs(Math.cos(ang)),sn=Math.abs(Math.sin(ang)),hw=(w*cs+h*sn)/2,hh=(w*sn+h*cs)/2;
       const box=[c.x-hw,c.y-hh,c.x+hw,c.y+hh];
       if(c.rank<2&&boxes.some(o=>o[0]<box[2]&&o[2]>box[0]&&o[1]<box[3]&&o[3]>box[1]))continue;boxes.push(box);
       const deg=ang*180/Math.PI,t=el('text',{x:c.x,y:c.y-4,'text-anchor':'middle',transform:`rotate(${deg.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)})`,class:(c.via?'via':'frt')+(c.rank===2?' sel':''),'data-label':c.sym});
-      t.textContent=c.sym;gLabels.append(t);
+      t.textContent=displayId(c.sym);gLabels.append(t);
     }
   }
   function schedule(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;draw()})}
@@ -277,7 +277,7 @@ const Stringline=(()=>{
   function local(e){const r=plot.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}}
   function showLineTip(e,symbol){
     const {x,y}=local(e),t=T(x),d=D(y);let near=null;for(const l of locs)if(!near||Math.abs(l.d-d)<Math.abs(near.d-d))near=l;
-    tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=symbol;
+    tip.innerHTML='<b></b><span></span>';tip.firstChild.textContent=displayId(symbol);
     tip.lastChild.textContent=clockParts(t).hms.slice(0,5)+(near?' · near '+near.name+(segs.length>1?' ('+near.sub+')':''):'');
     tip.hidden=false;tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px';
   }
@@ -319,5 +319,6 @@ const Stringline=(()=>{
   new ResizeObserver(()=>schedule()).observe(plot);
   new ResizeObserver(()=>root.style.setProperty('--dock-h',$('#dock').offsetHeight+'px')).observe($('#dock'));
 
-  return {sync,onModel,refresh,toggle:()=>setOpen(!open),close:()=>setOpen(false),get open(){return open}};
+  function timeWindowChanged(){if(!model)return;if(segs.length){const from=$('#slFrom').value,to=$('#slTo').value;if(buildCorridor(from,to)){buildSeries();vw={t0:tMin,t1:tMax,d0:0,d1:dom.total};if(open)draw()}}}
+  return {sync,onModel,refresh,timeWindowChanged,toggle:()=>setOpen(!open),close:()=>setOpen(false),get open(){return open}};
 })();

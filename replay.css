@@ -235,3 +235,7 @@ body.panel-open{--dock-left:calc(var(--panel-w) + 28px)}
   .train-card{right:16px;width:auto;bottom:178px}
 }
 @media (max-width:420px){.counts{display:none}}
+
+.seed-prompt{border:1px solid var(--border);border-radius:10px;padding:8px 12px 10px;max-height:190px;overflow:auto}.seed-prompt legend{padding:0 5px;color:var(--muted);font-size:12px;font-weight:600}.seed-list{display:grid;grid-template-columns:minmax(0,1fr);gap:5px 12px}.seed-list label{display:flex;align-items:center;gap:7px;padding:3px;color:var(--text);font-size:12px}.seed-list input{width:auto;height:auto;accent-color:var(--accent)}.seed-control{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0;color:var(--muted);font-size:12px}.seed-control .btn{padding:4px 8px;font-size:11px}
+
+.seed-actions{display:flex;gap:12px;margin-bottom:6px}.seed-actions button{border:0;padding:0;background:none;color:var(--accent);font:inherit;font-size:11px;cursor:pointer}.seed-control{justify-content:flex-end}
