@@ -27,6 +27,11 @@
     const trains=new Set([...visits.map(v=>v.train),...parts.map(p=>p.train)]),active=[];for(const part of parts){const last=active[active.length-1];if(last&&last.train===part.train&&last.end===part.start)last.end=part.end;else active.push({...part})}return {runs:group.runs.filter(t=>trains.has(t)),active,nodeIntervals:events,stops:events.filter(e=>e.maximumStop>0)}
   }
   function metrics(group,include=()=>true){const stops=group.stops.filter(s=>include(s.train)),stop=stops.reduce((n,s)=>n+(s.minimumStop??s.seconds),0),stopMax=stops.reduce((n,s)=>n+(s.maximumStop??s.seconds),0),trip=group.active.filter(a=>include(a.train)).reduce((n,a)=>n+Math.max(0,a.end-a.start),0);return {stop,stopMax,trip,ratio:trip>0?stop/trip:null,ratioMax:trip>0?stopMax/trip:null}}
-  function averageMetrics(group,include=()=>true){const count=group.runs.filter(include).length,total=metrics(group,include),stop=count?total.stop/count:0,stopMax=count?total.stopMax/count:0,trip=count?total.trip/count:0;return {stop,stopMax,trip,ratio:trip>0?stop/trip:null,ratioMax:trip>0?stopMax/trip:null,count,totalStop:total.stop,totalStopMax:total.stopMax}}
+  function averageMetrics(group,include=()=>true,percentile=85){
+    const runs=group.runs.filter(include),count=runs.length,total=metrics(group,include),stop=count?total.stop/count:0,stopMax=count?total.stopMax/count:0,trip=count?total.trip/count:0;
+    const durations=new Map(runs.map(train=>[train,0]));for(const part of group.active)if(durations.has(part.train))durations.set(part.train,durations.get(part.train)+Math.max(0,part.end-part.start));
+    const sorted=[...durations.values()].sort((a,b)=>a-b),at=p=>{if(!count)return null;const index=(sorted.length-1)*p/100,lower=Math.floor(index);return sorted[lower]+(sorted[Math.ceil(index)]-sorted[lower])*(index-lower)},tripPercentile=at(percentile),tripP50=at(50),tripP85=at(85);
+    return {stop,stopMax,trip,tripPercentile,tripP50,tripP85,ratio:trip>0?stop/trip:null,ratioMax:trip>0?stopMax/trip:null,count,totalStop:total.stop,totalStopMax:total.stopMax}
+  }
   window.RTCStopData={groupSymbol,build,filtered,metrics,averageMetrics};
 })();

@@ -3,9 +3,9 @@
    moving, dwelling and delayed. Shares the model, clock, filter, selection and hover with the map. */
 const Stops=(()=>{
   const pane=$('#stops'),scroll=$('#stopsScroll'),grid=$('#stopsGrid'),meta=$('#stopsMeta'),summary=$('#stopsSummary'),button=$('#stopsBtn');
-  const LEFT=150,RIGHT=176,ROW=34,LANE=16,MAX_ZOOM=512;
+  const LEFT=150,RIGHT=308,ROW=34,LANE=16,MAX_ZOOM=512;
   const STEPS=[60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,345600];
-  let open=false,data={groups:[],invalidEvents:[]},subdivisions=[],selectedSubs=new Set(),rows=[],bars=[],zoom=2,plotWidth=1,sortKey='name',sortDir=1;
+  let open=false,data={groups:[],invalidEvents:[]},subdivisions=[],selectedSubs=new Set(),rows=[],bars=[],zoom=2,plotWidth=1,sortKey='name',sortDir=1,percentile=85,percentileClick=null;
   let frame=0,pendingAnchor=null,lastSel,lastHover,dirty=true,lastAvailable=0,cursor=null,axis=null,lines=null,barsByTrain=new Map();
   const span=()=>Math.max(1,tMax-tMin),available=()=>Math.max(100,scroll.clientWidth-LEFT-RIGHT);
   const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
@@ -16,7 +16,7 @@ const Stops=(()=>{
   /* ---------- statistics and sorting ---------- */
   function updateStatistics(){
     if(!open)return;let total=0,totalMax=0;
-    for(const row of rows){const v=RTCStopData.averageMetrics(row.view);row.values=v;row.stop.textContent=dur(v.stop)+(v.stopMax>v.stop?'–'+dur(v.stopMax):'');row.pct.textContent=v.ratio==null?'—':(v.ratio*100).toFixed(1)+(v.ratioMax>v.ratio?'–'+(v.ratioMax*100).toFixed(1):'')+'%';row.stop.title=row.pct.title=v.stopMax>v.stop?'Range: the period boundary cuts through a mixed delay and dwell interval.':'';row.trip.textContent=dur(v.trip);total+=v.totalStop;totalMax+=v.totalStopMax}
+    for(const row of rows){const v=RTCStopData.averageMetrics(row.view,undefined,percentile);row.values=v;row.stop.textContent=dur(v.stop)+(v.stopMax>v.stop?'–'+dur(v.stopMax):'');row.pct.textContent=v.ratio==null?'—':(v.ratio*100).toFixed(1)+(v.ratioMax>v.ratio?'–'+(v.ratioMax*100).toFixed(1):'')+'%';row.stop.title=row.pct.title=v.stopMax>v.stop?'Range: the period boundary cuts through a mixed delay and dwell interval.':'';row.trip.textContent=dur(v.trip);row.percentile.textContent=v.tripPercentile==null?'—':dur(v.tripPercentile);total+=v.totalStop;totalMax+=v.totalStopMax}
     sortRows();summary.textContent=rows.length?'Total stop delay '+dur(total)+(totalMax>total?'–'+dur(totalMax):''):'No trips in the selected subdivisions';
   }
   function sortRows(){
@@ -42,12 +42,24 @@ const Stops=(()=>{
     return out;
   }
   function sortButton(key,text){const b=el('button','occ-sort',text+(sortKey===key?(sortDir>0?' ▲':' ▼'):''));b.type='button';b.addEventListener('click',()=>setSort(key));return b}
+  function percentileButton(){
+    const b=el('button','occ-sort stops-percentile','Runtime P'+percentile+(sortKey==='tripPercentile'?(sortDir>0?' ▲':' ▼'):'')+' ✎');
+    b.type='button';b.title='Click to sort; double-click or press F2 to change percentile';b.setAttribute('aria-label','Runtime percentile '+percentile+'. Click to sort; press F2 to edit.');
+    const edit=()=>{
+      clearTimeout(percentileClick);percentileClick=null;const parent=b.parentElement;if(!parent)return;const input=el('input','stops-percentile-input');input.type='number';input.min='1';input.max='100';input.step='1';input.value=percentile;input.setAttribute('aria-label','Runtime percentile, 1 to 100');input.title='Enter a whole number from 1 to 100';parent.replaceChildren(input);input.focus();input.select();let finished=false;
+      const cancel=()=>{if(finished)return;finished=true;if(input.isConnected){parent.replaceChildren(b);b.focus()}};
+      input.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();cancel()}else if(e.key==='Enter'){e.preventDefault();const value=input.valueAsNumber;if(!Number.isInteger(value)||value<1||value>100){input.setCustomValidity('Enter a whole number from 1 to 100.');input.reportValidity();return}input.setCustomValidity('');finished=true;percentile=value;draw();}});
+      input.addEventListener('input',()=>input.setCustomValidity(''));input.addEventListener('blur',cancel);
+    };
+    b.addEventListener('click',e=>{if(e.detail===0){setSort('tripPercentile');return}if(e.detail>1)return;clearTimeout(percentileClick);percentileClick=setTimeout(()=>{percentileClick=null;if(b.isConnected)setSort('tripPercentile')},500)});
+    b.addEventListener('dblclick',e=>{e.preventDefault();edit()});b.addEventListener('keydown',e=>{if(e.key==='F2'){e.preventDefault();edit()}});return b;
+  }
   function draw(){
     if(!open||!model)return;const oldLeft=scroll.scrollLeft,oldTop=scroll.scrollTop;
     rows=[];bars=[];barsByTrain=new Map();const fragment=document.createDocumentFragment();
     const head=el('div','occ-row occ-head'),corner=el('div','occ-label'),timeline=el('div','occ-time');corner.append(sortButton('name','Train'));axis=timeline;
     const cell=(cls,b)=>{const c=el('div','occ-util '+cls);if(b)c.append(b);return c};
-    head.append(corner,timeline,cell('stops-stop',sortButton('stop','Stop')),cell('stops-pct',sortButton('ratio','Stop %')),cell('stops-trip',sortButton('trip','Trip')));fragment.append(head);
+    head.append(corner,timeline,cell('stops-stop',sortButton('stop','Stop')),cell('stops-pct',sortButton('ratio','Stop %')),cell('stops-trip',sortButton('trip','Runtime')),cell('stops-p85',percentileButton()));fragment.append(head);
     for(const group of data.groups){
       const view=RTCStopData.filtered(group,selectedSubs,inFilter,tMin,tMax),runs=view.runs;if(!runs.length)continue;
       const row=el('div','occ-row'),label=el('div','occ-label stops-name',group.symbol),area=el('div','occ-time occ-track');
@@ -64,8 +76,8 @@ const Stops=(()=>{
       for(const a of view.active)add(a.start,a.end,a.train,'stops-active',null);
       for(const s of view.nodeIntervals){const split=s.start+s.dwellSeconds;if(s.dwellSeconds>0)add(s.start,split,s.train,'stops-dwell',s);if(s.seconds>0)add(split,s.end,s.train,'stops-delay',s)}
       row.style.height=height+'px';
-      const stop=el('div','occ-util stops-stop'),pct=el('div','occ-util stops-pct'),trip=el('div','occ-util stops-trip');
-      row.append(label,area,stop,pct,trip);fragment.append(row);rows.push({group,view,element:row,stop,pct,trip,values:{stop:0,trip:0,ratio:null}});
+      const stop=el('div','occ-util stops-stop'),pct=el('div','occ-util stops-pct'),trip=el('div','occ-util stops-trip'),percentileCell=el('div','occ-util stops-p85');
+      percentileCell.title='Runtime percentile across included runs';row.append(label,area,stop,pct,trip,percentileCell);fragment.append(row);rows.push({group,view,element:row,stop,pct,trip,percentile:percentileCell,values:{stop:0,trip:0,ratio:null}});
     }
     lines=el('div','stops-lines');cursor=el('i','occ-cursor');fragment.append(lines,cursor);grid.replaceChildren(fragment);dirty=false;layout();
     meta.textContent=rows.length+(rows.length===1?' trip':' trips');$('#stopsExport').disabled=!rows.length;
@@ -120,7 +132,7 @@ const Stops=(()=>{
   $('#stopsSubAll').addEventListener('click',()=>{selectedSubs=new Set(subdivisions);applySubdivisions(true)});$('#stopsSubClear').addEventListener('click',()=>{selectedSubs.clear();applySubdivisions(true)});
   document.addEventListener('pointerdown',e=>{const p=$('#stopsSubPicker');if(p.open&&!p.contains(e.target))p.open=false});
   $('#stopsZoomIn').addEventListener('click',()=>zoomAt(available()/2,2));$('#stopsZoomOut').addEventListener('click',()=>zoomAt(available()/2,.5));
-  $('#stopsExport').addEventListener('click',()=>{if(!rows.length)return;const csv=RTCStopExport.make(rows),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='train-stop-statistics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+  $('#stopsExport').addEventListener('click',()=>{if(!rows.length)return;const csv=RTCStopExport.make(rows,percentile),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='train-stop-statistics.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
   $('#stopsFit').addEventListener('click',()=>{zoom=1;pendingAnchor=null;layout();scroll.scrollLeft=0});
   // The wheel zooms time around the pointer; a sideways trackpad swipe scrolls time.
   scroll.addEventListener('wheel',e=>{
